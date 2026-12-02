@@ -37,9 +37,9 @@ def test_boardemul_home_names_another(monkeypatch, tmp_path) -> None:
 
 def test_a_run_goes_where_the_page_looks_for_it(monkeypatch, tmp_path) -> None:
     """RunHandle puts a run under the user's logs, the folder the page reads
-    its runs back from (web.latest_run_dir), not beside the code."""
+    its runs back from, not beside the code."""
     from emu import device as device_folder
-    from emu import web
+    from emu.run_folder import RunFolder
 
     monkeypatch.setenv("BOARDEMUL_HOME", str(tmp_path / "lab"))
 
@@ -48,4 +48,4 @@ def test_a_run_goes_where_the_page_looks_for_it(monkeypatch, tmp_path) -> None:
 
     handle = device_folder.RunHandle(_Device())
     assert handle.outdir.parent == tmp_path / "lab" / "logs" / "devices" / "pocket"
-    assert web.latest_run_dir("pocket", home.logs()) == handle.outdir
+    assert RunFolder.latest("pocket") == handle.run

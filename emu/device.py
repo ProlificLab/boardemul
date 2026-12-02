@@ -29,8 +29,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from emu import home as user_home
 from emu import sdimage
+from emu.run_folder import RunFolder
 
 FORMAT = 1
 MANIFEST = "device.json"
@@ -791,16 +791,10 @@ class RunHandle:
                  extra: tuple[str, ...] = ()):
         self.device = device
         self.extra = extra             # per-run wiring: --wifi-ap, --air…
-        # The user's logs (ADR 0183), where the page reads runs back from.
-        runs = (logs or user_home.logs()) / "devices" / device.name
-        runs.mkdir(parents=True, exist_ok=True)
-        index = 1
-        while (runs / str(index)).exists():
-            index += 1
-        # Reserved here rather than at start, so two handles never aim one
-        # run's output directory at the same number.
-        self.outdir = runs / str(index)
-        self.outdir.mkdir(parents=True)
+        # Under the user's logs (ADR 0183), numbered and made now, so two
+        # handles never aim at one folder.
+        self.run = RunFolder.next_for(device.name, logs)
+        self.outdir = self.run.path
         self.proc: "object | None" = None
         # Set when the run is in the build container, to stop it by name.
         self.container: str | None = None
@@ -829,7 +823,7 @@ class RunHandle:
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
         # The child's console lands in its own run directory: a run.py that
         # dies at startup must say why where the run can be read (ADR 0133).
-        console = open(self.outdir / "console.log", "wb")
+        console = open(self.run.console, "wb")
         try:
             # Plain text in console.log: Python 3.13 colours its tracebacks
             # for a terminal, and this file is read in a page.
@@ -849,8 +843,7 @@ class RunHandle:
         """The last lines the run's own process printed: why it ended, when
         it ended early (ADR 0140)."""
         try:
-            text = (self.outdir / "console.log").read_text(encoding="utf-8",
-                                                          errors="replace")
+            text = self.run.console.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return []
         # Any colour codes a child wrote anyway are a terminal's, not a page's.

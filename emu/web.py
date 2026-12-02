@@ -39,6 +39,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from emu import device as device_folder  # noqa: E402
 from emu import home  # noqa: E402
+from emu.run_folder import RunFolder  # noqa: E402
 from emu.skin import InputWriter, LETTER_KEYS, KEYSYMS, TDeckTyping  # noqa: E402
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -46,7 +47,6 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 # port on the USB OTG controller (ADRs 0156, 0166).
 SERIAL_PORTS = ("uart", "usb", "otg")
 # Where RunHandle puts each run's directory, by device.
-LOGS = home.logs()
 UPLOADS = ".uploads"
 # The most a firmware upload may carry: four times the largest flash these
 # boards have (ADR 0139).
@@ -163,7 +163,7 @@ class ServerState:
             handle = device_folder.RunHandle(device, extra=extra)
             handle.start()
             self.runs[name] = handle
-            self.writers[name] = InputWriter(handle.outdir / "input.jsonl")
+            self.writers[name] = InputWriter(handle.run.inputs)
             self.bridges[name] = KeyBridge(look(device), self.writers[name])
         return {"id": name, "outdir": str(handle.outdir), "board": device.board,
                 "look": look(device)}
@@ -222,11 +222,10 @@ class NotFound(Exception):
 AUDIO_FILE = re.compile(r"i2s[0-9]-[0-9]+\.wav\Z")
 
 
-def audio_streams(outdir: Path) -> list[dict]:
+def audio_streams(folder: Path) -> list[dict]:
     """The run's played streams, oldest first, with their length in seconds
     read from each WAV header (ADR 0146)."""
     found = []
-    folder = outdir / "audio"
     if not folder.is_dir():
         return found
     for path in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime):
@@ -242,15 +241,6 @@ def audio_streams(outdir: Path) -> list[dict]:
                       "rate": rate, "channels": channels,
                       "bytes": path.stat().st_size})
     return found
-
-
-def latest_run_dir(name: str, logs: Path | None = None) -> Path | None:
-    """The highest-numbered run directory a device has, where RunHandle
-    puts them, or None if it never ran."""
-    runs = (logs or LOGS) / "devices" / name
-    numbered = [p for p in runs.iterdir() if p.is_dir() and p.name.isdigit()] \
-        if runs.is_dir() else []
-    return max(numbered, key=lambda p: int(p.name), default=None)
 
 
 def run_logs_zip(device, outdir: Path) -> bytes:
@@ -511,14 +501,14 @@ class Handler(BaseHTTPRequestHandler):
                 # The latest run, as one file for a report (ADR 0163).
                 device = self._device(segs[2])
                 handle = self.server.state.handle(device.name)
-                outdir = handle.outdir if handle is not None else latest_run_dir(device.name)
-                if outdir is None:
+                run = handle.run if handle is not None else RunFolder.latest(device.name)
+                if run is None:
                     return self._json({"error": f"{device.name} has not run yet"}, 404)
-                body = run_logs_zip(device, outdir)
+                body = run_logs_zip(device, run.path)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", 'attachment; filename='
-                                 f'"{device.name}-run-{outdir.name}.zip"')
+                                 f'"{device.name}-run-{run.path.name}.zip"')
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -563,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._frame(handle)
                 if segs[3] == "frames" and len(segs) == 5:
                     name = Path(segs[4]).name          # no climbing out
-                    return self._file(handle.outdir / "frames" / name, "image/png")
+                    return self._file(handle.run.frames_dir / name, "image/png")
                 if segs[3] == "frames":
                     return self._frame_list(handle)
                 if segs[3] == "uart":
@@ -578,12 +568,12 @@ class Handler(BaseHTTPRequestHandler):
                     name = Path(segs[4]).name
                     if not AUDIO_FILE.match(name):
                         return self._json({"error": "not a stream's file"}, 404)
-                    return self._file(handle.outdir / "audio" / name, "audio/wav")
+                    return self._file(handle.run.audio / name, "audio/wav")
                 if segs[3] == "audio":
-                    return self._json({"streams": audio_streams(handle.outdir)})
+                    return self._json({"streams": audio_streams(handle.run.audio)})
                 if segs[3] == "state":
                     # Beside the frames, where the board writes it (ADR 0129).
-                    path = handle.outdir / "frames" / "board.json"
+                    path = handle.run.board_state
                     try:
                         return self._json(json.loads(path.read_text(encoding="utf-8")))
                     except (OSError, ValueError):
@@ -849,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
     def _frame(self, handle: device_folder.RunHandle) -> None:
         """Long-poll: return the panel's PNG as soon as it is newer than
         `since` (nanoseconds), or 204 after a quiet quarter-minute."""
-        latest = handle.outdir / "frames" / "latest.png"
+        latest = handle.run.latest_frame
         since = int(self._query().get("since", 0))
         deadline = time.monotonic() + FRAME_POLL_SECONDS
         while time.monotonic() < deadline:
@@ -872,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _frame_list(self, handle: device_folder.RunHandle) -> None:
-        frames = sorted((handle.outdir / "frames").glob("frame-*.png"))
+        frames = handle.run.frames()
         return self._json({"frames": [
             {"name": f.name, "mtime": f.stat().st_mtime_ns} for f in frames]})
 
@@ -882,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
         (ADR 0156), or the USB OTG port's (ADR 0166)."""
         if port not in SERIAL_PORTS:
             raise Refused(400, "port is uart, usb or otg")
-        path = handle.outdir / f"{handle.device.name}.{port}.log"
+        path = handle.run.log(port)
         try:
             text = path.read_text(errors="replace")
         except OSError:

@@ -23,6 +23,13 @@ def test_runs_are_numbered_under_the_user_s_logs(tmp_path):
     assert RunFolder.latest("never-ran") is None
 
 
+def test_the_latest_run_is_the_highest_number(tmp_path):
+    runs = tmp_path / "devices" / "node"
+    for n in ("1", "2", "10", "notes"):
+        (runs / n).mkdir(parents=True)
+    assert RunFolder.latest("node", logs=tmp_path).path.name == "10"
+
+
 def test_a_root_can_be_given(tmp_path):
     run = RunFolder.next_for("pocket", logs=tmp_path / "elsewhere")
     assert run.path == tmp_path / "elsewhere" / "devices" / "pocket" / "1"

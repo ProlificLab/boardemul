@@ -569,7 +569,6 @@ def test_a_runs_logs_download_as_one_zip_that_names_its_build(server, tmp_path,
     _tdeck(client, devices, name="zipped")
     status, body, _h = call(client, "GET", "/api/devices/zipped/logs.zip")
     assert status == 404 and "has not run" in body["error"]
-    monkeypatch.setattr(web, "LOGS", tmp_path / "nowhere")   # nothing else there
     call(client, "POST", "/api/devices/zipped/start", {})
     outdir = Path(call(client, "GET", "/api/runs")[1]["runs"][0]["outdir"])
     try:
@@ -588,20 +587,12 @@ def test_a_runs_logs_download_as_one_zip_that_names_its_build(server, tmp_path,
         assert f"BoardEmul {VERSION}" in about and "QEMU sources" in about
 
         call(client, "POST", "/api/devices/zipped/stop", {})
-        monkeypatch.setattr(web, "LOGS", outdir.parent.parent.parent)
         status, data, _h = call(client, "GET", "/api/devices/zipped/logs.zip")
         assert status == 200
         assert "zipped.uart.log" in zipfile.ZipFile(io.BytesIO(data)).namelist()
     finally:
         shutil.rmtree(outdir.parent, ignore_errors=True)
 
-
-def test_the_latest_run_is_the_highest_number(tmp_path):
-    runs = tmp_path / "devices" / "node"
-    for n in ("1", "2", "10", "notes"):
-        (runs / n).mkdir(parents=True)
-    assert web.latest_run_dir("node", tmp_path).name == "10"
-    assert web.latest_run_dir("other", tmp_path) is None
 
 
 def test_the_card_goes_out_and_comes_in(server):
