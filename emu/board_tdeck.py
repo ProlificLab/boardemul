@@ -47,6 +47,7 @@ from emu.peripherals.adc import SarAdc
 from emu.peripherals.gpio import GpioClient
 from emu.inputs import InputTail
 from emu.spi_link import SpiServer
+from emu.run_folder import RunFolder
 
 log = logging.getLogger("tdeck")
 
@@ -206,20 +207,20 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
           air_boards: int = 0, air_quantum_ns: int = 1_000_000,
           audio: bool = False, mic: str | None = None,
           air_name: str | None = None) -> Board:
-    outdir = Path(outdir)
-    panel = St7789Panel(outdir / "frames")
+    run = RunFolder.at(outdir)
+    panel = St7789Panel(run.frames_dir)
     panel.writer = FrameWriter()        # off the SPI thread (ADR 0175)
     # Sound out and in (ADR 0146): either controller may play or record, so
     # both are told where played streams go and what the microphone hears.
     sound = ""
     if audio:
-        (outdir / "audio").mkdir(parents=True, exist_ok=True)
-        sound += ",speaker={}".format((outdir / "audio").as_posix() + "/{name}")
+        run.audio.mkdir(parents=True, exist_ok=True)
+        sound += ",speaker={}".format(run.audio.as_posix() + "/{name}")
     if mic:
         sound += f",mic={Path(mic).resolve().as_posix()}"
-    gpio = GpioClient(outdir / "gpio.sock")
+    gpio = GpioClient(run.socket("gpio"))
     # Bound now, before QEMU connects to it (ADR 0151).
-    reports = GpioReports(outdir / "gpio-report.sock")
+    reports = GpioReports(run.socket("gpio-report"))
     for pin in TRACKBALL_PINS.values():
         gpio.drive(pin, 1)          # nobody is pressing the trackball
     # Three parts share SPI2 (ADR 0032). The display drives nothing back; the
@@ -232,11 +233,11 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     # radio's, for what it hears off the air (ADR 0112).
     # On an air whose boards keep one time, the clock is the barrier that
     # keeps it (ADR 0113).
-    clock = GuestClock(outdir / "clock.sock",
+    clock = GuestClock(run.socket("clock"),
                        quantum_ns=air_quantum_ns if air_boards else 0)
     # On the air under the run's name: in a container every run's output
     # directory is /out (ADR 0145).
-    medium = AirMedium(air, air_name or outdir.name,
+    medium = AirMedium(air, air_name or run.tag,
                        timed=bool(air_boards)) if air else None
     radio = Sx1262(air=medium, position=position, antenna_dbi=antenna_dbi,
                    exponent=exponent, obstruction_db=obstruction_db,
@@ -249,7 +250,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     # A card is in the slot, formatted and empty (ADR 0033). Its contents are
     # built here rather than shipped, and go no further than this run.
     sdcard = SdCard(sdimage.build(size_mb=SD_CARD_MB))
-    spi = SpiServer(outdir / "spi2.sock",
+    spi = SpiServer(run.socket("spi2"),
                     {SPI_DISPLAY: panel, SPI_RADIO: radio, SPI_SDCARD: sdcard})
     # Discovered by watching the firmware probe: it looks for 0x14 and 0x5d
     # (touch), 0x55 (the keyboard) and 0x40 (the microphone codec).
@@ -260,8 +261,8 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     gpio.drive(TOUCH_INT_PIN, touch.int_level)
     keypad = TDeckKeyboard()
     codec = Es7210()         # the microphone codec the firmware probes for
-    i2c0 = I2CServer(outdir / "i2c0.sock", [touch, keypad, codec], name="i2c0")
-    i2c1 = I2CServer(outdir / "i2c1.sock", [], name="i2c1")
+    i2c0 = I2CServer(run.socket("i2c0"), [touch, keypad, codec], name="i2c0")
+    i2c1 = I2CServer(run.socket("i2c1"), [], name="i2c1")
     # The satellite receiver is a module the board is sold with or without, so
     # it is here only when a scenario says where the board is -- the same way
     # the radio only reaches an air when one is given (ADR 0052). The firmware
@@ -269,7 +270,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     # this one; an L76K does not answer u-blox either, so that probe failing is
     # the part behaving, not the model falling short. It reports by the
     # board's clock, from power-on (ADR 0116).
-    receiver = SerialServer(outdir / "gps.sock",
+    receiver = SerialServer(run.socket("gps"),
                             L76K(latitude=gps[0], longitude=gps[1],
                                  altitude_m=gps[2], clock=clock.seconds),
                             name="gps") if gps else None
@@ -314,11 +315,11 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # paces those itself now, on the guest's clock. Short, so that a
         # handshake message waits milliseconds rather than a beacon period.
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={outdir / 'wifi.sock'}"
+           f",frames={run.socket('wifi')}"
            if wifi_ap else ""),
         f"esp-ble-core,base=0x{BLE_CORE_BASE:x},irq={IRQ_RWBLE}"
         # Its address on the air, when it is not loopback (ADR 0145).
-        + (f",air={ble_air},airname={air_name or outdir.name}" if ble_air else "")
+        + (f",air={ble_air},airname={air_name or run.tag}" if ble_air else "")
         + (f",airhost={air_host()}" if ble_air and air_host() != AIR_LOOPBACK
            else ""),
     ]
@@ -329,11 +330,11 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # And, if asked for, the NAT that takes its traffic past the LAN
         # (ADR 0097); the frame channel starts and stops it.
         # And the ports of the host forwarded into the LAN (ADR 0164).
-        frames = FrameChannel(outdir / "wifi.sock", build_access_point(wifi_ap))
+        frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap))
     # The host on the cable to the chip's USB OTG controller: Meshtastic's
     # Serial is TinyUSB's CDC port on it (ADRs 0158, 0166).
-    usb = OtgCable.logging_to(Path(outdir) / "otg.sock",
-                              Path(outdir) / f"{air_name or outdir.name}.otg.log")
+    usb = OtgCable.logging_to(run.socket("otg"),
+                              run.log("otg"))
     board = Board(regions=regions, gpio=gpio, spi=spi, i2c0=i2c0, i2c1=i2c1,
                   panel=panel, gps=receiver, devices=devices, frames=frames,
                   clock=clock, usb_otg=usb)
@@ -399,7 +400,7 @@ def attach_input(server, board: Board, outdir: Path,
     radio = next((d for d in board.spi.devices.values() if isinstance(d, Sx1262)), None)
     on_air = radio if getattr(radio, "air", None) is not None else None
 
-    tail = InputTail(Path(outdir) / "input.jsonl")
+    tail = InputTail(RunFolder.at(outdir).inputs)
     parts = [d for bus in (board.i2c0, board.i2c1) for d in bus.devices.values()]
     touch = next((d for d in parts if isinstance(d, GT911)), None)
     keypad = next((d for d in parts if isinstance(d, TDeckKeyboard)), None)
@@ -407,7 +408,7 @@ def attach_input(server, board: Board, outdir: Path,
     trackball = (Trackball(board.gpio.drive, trackball_pins)
                  if trackball_pins is not None else None)
     # What the window needs that is not pixels, beside the frames (ADR 0129).
-    state_path = Path(outdir) / "frames" / "board.json"
+    state_path = RunFolder.at(outdir).board_state
     shown: dict = {}
 
     backlight = getattr(board, "backlight", None)

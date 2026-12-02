@@ -47,6 +47,7 @@ from emu.peripherals.gpio import GpioClient
 from emu.png import FrameWriter
 from emu.serial_link import SerialServer
 from emu.spi_link import SpiServer
+from emu.run_folder import RunFolder
 
 CHIPS = ("esp32s3",)
 PIN_MAX = 48                # GPIO0..GPIO48 on the ESP32-S3
@@ -299,24 +300,24 @@ def build(desc: Description, outdir: Path, air: str | None = None,
           air_name: str | None = None) -> Board:
     """The board a description wires, as `emu/board_tdeck.py`'s build makes
     the T-Deck: the same parts, made the same way, on the description's pins."""
-    outdir = Path(outdir)
-    outdir.mkdir(parents=True, exist_ok=True)   # a board may have no screen to make it
+    run = RunFolder.at(outdir)
+    run.path.mkdir(parents=True, exist_ok=True)   # a board may have no screen to make it
     sound = ""
     if audio:
-        (outdir / "audio").mkdir(parents=True, exist_ok=True)
-        sound += ",speaker={}".format((outdir / "audio").as_posix() + "/{name}")
+        run.audio.mkdir(parents=True, exist_ok=True)
+        sound += ",speaker={}".format(run.audio.as_posix() + "/{name}")
     if mic:
         sound += f",mic={Path(mic).resolve().as_posix()}"
-    gpio = GpioClient(outdir / "gpio.sock")
-    reports = GpioReports(outdir / "gpio-report.sock")
+    gpio = GpioClient(run.socket("gpio"))
+    reports = GpioReports(run.socket("gpio-report"))
     for placed in desc.gpio:
         if placed.part == "tdeck-trackball":
             for pin in placed.pins.values():
                 gpio.drive(pin, 1)      # pulled up on the board; nobody pressing
 
-    clock = GuestClock(outdir / "clock.sock",
+    clock = GuestClock(run.socket("clock"),
                        quantum_ns=air_quantum_ns if air_boards else 0)
-    medium = AirMedium(air, air_name or outdir.name,
+    medium = AirMedium(air, air_name or run.tag,
                        timed=bool(air_boards)) if air else None
 
     panel = None
@@ -330,12 +331,12 @@ def build(desc: Description, outdir: Path, air: str | None = None,
         kind = CATALOGUE[placed.part]
         lines.append(f"cs{SUFFIX[slot]}_gpio={placed.pins['cs']}")
         if placed.part == "st7789":
-            panel = St7789Panel(outdir / "frames")
+            panel = St7789Panel(run.frames_dir)
             panel.writer = FrameWriter()
             backlight_pin = placed.pins.get("backlight")
             spi_parts[slot] = panel
         elif placed.part == "epaper":
-            panel = EPaperPanel(outdir / "frames",
+            panel = EPaperPanel(run.frames_dir,
                                 quarter_turns=int(os.environ.get("BOARDEMUL_ROTATE", "0")))
             panel.writer = FrameWriter()
             # Its BUSY idles high; the board sets it, not the SPI master.
@@ -361,7 +362,7 @@ def build(desc: Description, outdir: Path, air: str | None = None,
             miso_mask |= 1 << slot
     if desc.spi_dc is not None:
         lines.append(f"dc_gpio={desc.spi_dc}")
-    spi = SpiServer(outdir / "spi2.sock", spi_parts)
+    spi = SpiServer(run.socket("spi2"), spi_parts)
     spec += ",".join(lines + ["miso=off", f"miso_mask={miso_mask}",
                               f"socket={spi.socket_path}"])
 
@@ -383,13 +384,13 @@ def build(desc: Description, outdir: Path, air: str | None = None,
                 made.append(BHI260AP(placed.address, clock=clock.seconds))
             else:
                 made.append(MAX_I2C[placed.part](placed.address))
-        buses.append(I2CServer(outdir / f"i2c{bus}.sock", made, name=f"i2c{bus}"))
+        buses.append(I2CServer(run.socket(f"i2c{bus}"), made, name=f"i2c{bus}"))
 
     receiver, receiver_uart, modem, modem_uart = None, 1, None, 1
     for number, placed in desc.uart.items():
         if placed.part == "l76k" and gps:
             # Only when the run says where the board is, as on the T-Deck (ADR 0052).
-            receiver = SerialServer(outdir / "gps.sock",
+            receiver = SerialServer(run.socket("gps"),
                                     L76K(latitude=gps[0], longitude=gps[1],
                                          altitude_m=gps[2], clock=clock.seconds),
                                     name="gps")
@@ -398,14 +399,14 @@ def build(desc: Description, outdir: Path, air: str | None = None,
             # Built in, so always there; indoors, with no fix, without --gps
             # (ADR 0105).
             receiver = SerialServer(
-                outdir / "gps.sock",
+                run.socket("gps"),
                 UBloxM10(latitude=gps[0] if gps else None,
                          longitude=gps[1] if gps else None,
                          altitude_m=gps[2] if gps else 0.0, clock=clock.seconds),
                 name="gps")
             receiver_uart = number
         elif placed.part == "a7682e":
-            modem = SerialServer(outdir / "modem.sock", A7682E(), name="modem")
+            modem = SerialServer(run.socket("modem"), A7682E(), name="modem")
             modem_uart = number
 
     regions: list[Region] = [chip._claim(n, b) for n, b in chip.UNMODELLED.items()]
@@ -430,17 +431,17 @@ def build(desc: Description, outdir: Path, air: str | None = None,
         f"periph={chip.GDMA_PERIPH_I2S1}" + sound.format(name="i2s1"),
         f"esp-wifi-mac,base=0x{chip.WIFI_MAC_BASE:x},irq={chip.IRQ_WIFI_MAC}"
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={outdir / 'wifi.sock'}"
+           f",frames={run.socket('wifi')}"
            if wifi_ap else ""),
         f"esp-ble-core,base=0x{chip.BLE_CORE_BASE:x},irq={chip.IRQ_RWBLE}"
-        + (f",air={ble_air},airname={air_name or outdir.name}" if ble_air else "")
+        + (f",air={ble_air},airname={air_name or run.tag}" if ble_air else "")
         + (f",airhost={air_host()}" if ble_air and air_host() != AIR_LOOPBACK
            else ""),
     ]
-    frames = FrameChannel(outdir / "wifi.sock", build_access_point(wifi_ap)) \
+    frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap)) \
         if wifi_ap else None
-    usb = OtgCable.logging_to(outdir / "otg.sock",
-                              outdir / f"{air_name or outdir.name}.otg.log")
+    usb = OtgCable.logging_to(run.socket("otg"),
+                              run.log("otg"))
     board = DescribedBoard(regions=regions, gpio=gpio, spi=spi, i2c0=buses[0],
                            i2c1=buses[1], panel=panel or _NoScreen(), gps=receiver,
                            gps_uart=receiver_uart, modem=modem,

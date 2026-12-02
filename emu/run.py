@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from emu import device as device_folder  # noqa: E402
 from emu import home  # noqa: E402
+from emu.run_folder import RunFolder  # noqa: E402
 from tools import mkflash  # noqa: E402
 from tools.fetch_firmware import companion_overlays as firmware_companions  # noqa: E402
 from emu import board  # noqa: E402
@@ -301,13 +302,12 @@ def _take_the_guest_with_us(signum, frame):
     raise KeyboardInterrupt(f"terminated by signal {signum}")
 
 
-def arm_teardown_watchdog(outdir: Path) -> None:
+def arm_teardown_watchdog(run: "RunFolder | Path") -> None:
     """Bounds the shutdown: past the watchdog, every thread's stacks land in
     the run's directory and the process exits (ADR 0136)."""
-    outdir = Path(outdir)
     if TEARDOWN_WATCHDOG_SECONDS <= 0:
         return
-    log = (outdir / "teardown.log").open("wb")
+    log = RunFolder.at(run).teardown.open("wb")
     faulthandler.dump_traceback_later(TEARDOWN_WATCHDOG_SECONDS, exit=True,
                                       file=log)
 
@@ -489,6 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.trace:
         tag += "-traced"
     args.outdir.mkdir(parents=True, exist_ok=True)
+    run = RunFolder(args.outdir, tag)
 
     qemu = find_qemu(args.qemu)
     if device is None:
@@ -511,10 +512,8 @@ def main(argv: list[str] | None = None) -> int:
               else "octal" if device is not None and device.psram_octal else None)
     psram_octal, psram_why = choose_psram_mode(forced, flash)
 
-    uart = args.outdir / f"{tag}.uart.log"
-    usb = args.outdir / f"{tag}.usb.log"
-    qlog = args.outdir / f"{tag}.qemu.log"
-    elog = args.outdir / f"{tag}.stderr.log"
+    uart, usb = run.log("uart"), run.log("usb")
+    qlog, elog = run.log("qemu"), run.log("stderr")
     # What QEMU writes as the guest runs stays on local disk where the run's
     # folder is shared from the host, and is copied there as it grows: over
     # Docker Desktop's 9P every line was a round trip the guest waited on
@@ -523,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     mirror = Mirror([uart, usb, qlog])
     seed = rng_seed(mac)
     # What a person types into the serial ports (ADR 0156).
-    serial_input = SerialInput(args.outdir)
+    serial_input = SerialInput(run)
     bridge = None
     if args.serial_tcp:
         # Loopback, unless the run is in the build container, whose port is
@@ -536,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
         # The OTG port's log is the board's, written as the host reads it
         # (ADR 0166); where it grows is known once the board is built.
         logs = {"uart": mirror.local(uart), "usb": mirror.local(usb),
-                "otg": args.outdir / f"{tag}.otg.log"}
+                "otg": run.log("otg")}
         bridge = SerialBridge(which, int(tcp_port), logs[which], serial_input, bind=bind)
     cmd = build_argv(qemu, flash, efuse, mirror.local(uart), mirror.local(qlog),
                      args.trace, psram_mb, psram_octal=psram_octal, seed=seed,
@@ -654,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
     # that failed to load it never writes the board's empty card over it.
     card_loaded: str | None = None
     if args.bus:
-        logging.basicConfig(filename=args.outdir / f"{tag}.bus.log", filemode="w",
+        logging.basicConfig(filename=run.log("bus"), filemode="w",
                             level=logging.DEBUG if args.verbose else logging.INFO,
                             format="%(name)s %(message)s")
         where = (0.0, 0.0)
@@ -693,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.ble_air).mkdir(parents=True, exist_ok=True)
         if args.mic and not Path(args.mic).is_file():
             raise SystemExit(f"--mic: no file at {args.mic}")
-        hw = hw_module.build(args.outdir, air=args.air, ble_air=args.ble_air,
+        hw = hw_module.build(run, air=args.air, ble_air=args.ble_air,
                              position=where, antenna_dbi=args.antenna,
                              exponent=exponent, obstruction_db=args.obstruction,
                              gps=fix, wifi_ap=access_point,
@@ -719,11 +718,11 @@ def main(argv: list[str] | None = None) -> int:
                 # Read where the log grows, not its copy (ADR 0175).
                 bridge.log_path = hw.usb_otg.live_path
         hw.start()
-        server = BusServer(args.outdir / f"{tag}.bus.sock", hw.regions)
-        irq = IrqChannel(args.outdir / f"{tag}.irq.sock")
+        server = BusServer(run.socket("bus"), hw.regions)
+        irq = IrqChannel(run.socket("irq"))
         irq.start()
         server.irq_channel = irq
-        tail = hw_module.attach_input(server, hw, args.outdir)
+        tail = hw_module.attach_input(server, hw, run)
         server.start()
         cmd += server.qemu_args(irq.socket_path) + hw.qemu_args()
 
@@ -759,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
         interrupted = True
         reason, wall = "stopped from outside", time.monotonic() - started
     finally:
-        arm_teardown_watchdog(args.outdir)
+        arm_teardown_watchdog(run)
         # QEMU has stopped: the rest of what it wrote goes to the run's folder
         # before anything reads it there (ADR 0174).
         mirror.stop()
@@ -849,7 +848,7 @@ def main(argv: list[str] | None = None) -> int:
     if hw is not None and hasattr(hw, "not_wired"):
         result.not_wired = hw.not_wired()
 
-    manifest = args.outdir / f"{tag}.manifest.json"
+    manifest = run.manifest
     manifest.write_text(json.dumps(asdict(result), indent=2))
 
     print(f"result  : {reason} after {wall:.1f}s, {result.uart_bytes} bytes of UART, "

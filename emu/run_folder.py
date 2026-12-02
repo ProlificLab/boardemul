@@ -34,6 +34,15 @@ class RunFolder:
     path: Path
     tag: str
 
+    @classmethod
+    def at(cls, where: "RunFolder | Path | str") -> "RunFolder":
+        """`where` as a run's folder: itself, or a bare folder whose name is
+        taken for the tag (a test's scratch folder)."""
+        if isinstance(where, RunFolder):
+            return where
+        path = Path(where)
+        return cls(path, path.name)
+
     # -- where runs are -------------------------------------------------------
 
     @staticmethod

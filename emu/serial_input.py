@@ -16,6 +16,8 @@ import logging
 import os
 from pathlib import Path
 
+from emu.run_folder import RunFolder
+
 log = logging.getLogger("serial")
 
 PORTS = ("uart", "usb")
@@ -33,7 +35,7 @@ class SerialInput:
         if not hasattr(os, "mkfifo"):
             return                  # a host where no run starts (ADR 0140)
         for port in PORTS:
-            path = Path(outdir) / f"{port}.in"
+            path = RunFolder.at(outdir).serial_input(port)
             path.unlink(missing_ok=True)
             os.mkfifo(path)
             # Read and write: opening a pipe this way returns at once, and the

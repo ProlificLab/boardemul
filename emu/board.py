@@ -41,6 +41,7 @@ from emu.peripherals.gpio import GpioClient
 from emu.png import FrameWriter
 from emu.peripherals.i2c import I2CDevice
 from emu.spi_link import SpiDevice, SpiServer
+from emu.run_folder import RunFolder
 
 log = logging.getLogger("board")
 
@@ -344,30 +345,30 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     (ADR 0052). The chip's WiFi MAC, I2S controllers and Bluetooth core are
     the T-Deck's devices (ADRs 0137, 0148), so this board takes all of them.
     """
-    outdir = Path(outdir)
+    run = RunFolder.at(outdir)
     # Sound out and in (ADR 0146), on the chip's controllers (ADR 0148).
     sound = ""
     if audio:
-        (outdir / "audio").mkdir(parents=True, exist_ok=True)
-        sound += ",speaker={}".format((outdir / "audio").as_posix() + "/{name}")
+        run.audio.mkdir(parents=True, exist_ok=True)
+        sound += ",speaker={}".format(run.audio.as_posix() + "/{name}")
     if mic:
         sound += f",mic={Path(mic).resolve().as_posix()}"
-    panel = EPaperPanel(outdir / "frames",
+    panel = EPaperPanel(run.frames_dir,
                         quarter_turns=int(os.environ.get("BOARDEMUL_ROTATE", "0")))
     panel.writer = FrameWriter()        # off the SPI thread (ADR 0175)
-    gpio = GpioClient(outdir / "gpio.sock")
+    gpio = GpioClient(run.socket("gpio"))
     # The guest's clock, for parts that keep the board's time (ADR 0104): the
     # radio's, for what it hears off the air (ADR 0112).
     # On an air whose boards keep one time, the clock is the barrier that
     # keeps it (ADR 0113).
-    clock = GuestClock(outdir / "clock.sock",
+    clock = GuestClock(run.socket("clock"),
                        quantum_ns=air_quantum_ns if air_boards else 0)
     # The same three-part bus as the other board (ADR 0032), and for the same
     # reason: with one chip select forwarded the card and the radio were not
     # unmodelled but unreachable.
     # On the air under the run's name: in a container every run's output
     # directory is /out (ADR 0145).
-    medium = AirMedium(air, air_name or outdir.name,
+    medium = AirMedium(air, air_name or run.tag,
                        timed=bool(air_boards)) if air else None
     radio = Sx1262(air=medium, position=position, antenna_dbi=antenna_dbi,
                    exponent=exponent, obstruction_db=obstruction_db,
@@ -378,20 +379,20 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # put DIO1 where that leaves it, all at the same guest instant.
         clock.on_barrier = keep_time(radio, medium, gpio, RADIO_DIO1_PIN, air_boards)
     sdcard = SdCard(sdimage.build(size_mb=SD_CARD_MB))
-    spi = SpiServer(outdir / "spi2.sock",
+    spi = SpiServer(run.socket("spi2"),
                     {SPI_DISPLAY: panel, SPI_RADIO: radio, SPI_SDCARD: sdcard})
-    i2c0 = I2CServer(outdir / "i2c0.sock", i2c_devices(clock=clock.seconds), name="i2c0")
-    i2c1 = I2CServer(outdir / "i2c1.sock", [], name="i2c1")
+    i2c0 = I2CServer(run.socket("i2c0"), i2c_devices(clock=clock.seconds), name="i2c0")
+    i2c1 = I2CServer(run.socket("i2c1"), [], name="i2c1")
     # This board's receiver is a u-blox, built in, on the third UART; its
     # modem is on the second (ADR 0105). Both are always fitted. --gps says
     # where the board is; without it the receiver is indoors, with no fix.
     receiver = SerialServer(
-        outdir / "gps.sock",
+        run.socket("gps"),
         UBloxM10(latitude=gps[0] if gps else None,
                  longitude=gps[1] if gps else None,
                  altitude_m=gps[2] if gps else 0.0, clock=clock.seconds),
         name="gps")
-    modem = SerialServer(outdir / "modem.sock", A7682E(), name="modem")
+    modem = SerialServer(run.socket("modem"), A7682E(), name="modem")
 
     # Most of these windows are claimed only so that an access to them is
     # visible rather than swallowed. The backlight controller is the one
@@ -426,14 +427,14 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # firmware's scan runs and correctly finds nothing.
         f"esp-wifi-mac,base=0x{WIFI_MAC_BASE:x},irq={IRQ_WIFI_MAC}"
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={outdir / 'wifi.sock'}" if wifi_ap else ""),
+           f",frames={run.socket('wifi')}" if wifi_ap else ""),
         # The chip's I2S controllers and Bluetooth core (ADR 0148).
         f"esp-i2s-master,name=i2s0,base=0x{I2S0_BASE:x},"
         f"periph={GDMA_PERIPH_I2S0}" + sound.format(name="i2s0"),
         f"esp-i2s-master,name=i2s1,base=0x{I2S1_BASE:x},"
         f"periph={GDMA_PERIPH_I2S1}" + sound.format(name="i2s1"),
         f"esp-ble-core,base=0x{BLE_CORE_BASE:x},irq={IRQ_RWBLE}"
-        + (f",air={ble_air},airname={air_name or outdir.name}" if ble_air else "")
+        + (f",air={ble_air},airname={air_name or run.tag}" if ble_air else "")
         + (f",airhost={air_host()}" if ble_air and air_host() != AIR_LOOPBACK
            else ""),
     ]
@@ -443,11 +444,11 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # The network, and the peer that answers for it (ADR 0064).
         # With the NAT and the forwarded ports, if asked for (ADRs 0097, 0164).
         from emu.devices.wifi_ap import FrameChannel, build_access_point
-        frames = FrameChannel(outdir / "wifi.sock", build_access_point(wifi_ap))
+        frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap))
 
     # The host on the cable to the chip's USB OTG controller (ADR 0166).
-    usb = OtgCable.logging_to(outdir / "otg.sock",
-                              outdir / f"{air_name or outdir.name}.otg.log")
+    usb = OtgCable.logging_to(run.socket("otg"),
+                              run.log("otg"))
 
     return Board(regions=regions, gpio=gpio, spi=spi, i2c0=i2c0, i2c1=i2c1,
                  panel=panel, gps=receiver, gps_uart=2, modem=modem, clock=clock,
@@ -463,7 +464,7 @@ def attach_input(server: BusServer, board: Board, outdir: Path,
     edge. The keyboard is the opposite: it is polled, and nothing listens on its
     interrupt line at all (ADR 0010).
     """
-    tail = InputTail(Path(outdir) / "input.jsonl")
+    tail = InputTail(RunFolder.at(outdir).inputs)
     # By kind on either bus: a board description may put them elsewhere
     # (ADR 0184); on this board they are 0x34 and 0x1a on i2c0.
     parts = [d for bus in (board.i2c0, board.i2c1) for d in bus.devices.values()]
