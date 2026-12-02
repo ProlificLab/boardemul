@@ -48,6 +48,7 @@ from emu import device as _device_folder  # noqa: E402
 from emu import home  # noqa: E402
 from emu.chooser import Chooser  # noqa: E402
 from emu.devices.tdeck_trackball import NOTCH  # noqa: E402
+from emu.run_folder import RunFolder  # noqa: E402
 
 # The keyboard backlight's halo: from the plate's grey towards a white LED.
 C_GLOW_FROM = "#5a5d61"
@@ -548,7 +549,7 @@ class DeckWindow:
 
     def _poll_board(self) -> None:
         """Read the board's state file when it changes (ADR 0129)."""
-        path = self.path.parent / "board.json"
+        path = RunFolder.at(self.path.parent.parent).board_state
         try:
             st = path.stat()
             stamp = (st.st_mtime_ns, st.st_size)
@@ -666,14 +667,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             run = _device_folder.RunHandle(value)
             run.start()
-            frames = run.outdir / "frames"
+            frames = run.run.frames_dir
             skin = SKINS[value.board]
         root.deiconify()
 
     path = frames / "latest.png" if (frames.is_dir() or not frames.suffix) else frames
     events = None
     if not args.read_only:
-        events = InputWriter(args.input or (path.parent.parent / "input.jsonl"))
+        events = InputWriter(args.input or RunFolder.at(path.parent.parent).inputs)
 
     root.title(f"BoardEmul - LilyGO {TITLES[skin.name]}")
     root.configure(background=C_DESK)
