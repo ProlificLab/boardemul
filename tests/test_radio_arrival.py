@@ -197,6 +197,17 @@ def test_a_clear_sweep_on_the_wall_clock_air_returns_to_standby(tmp_path: Path) 
         node.air.close()
 
 
+def _heard(ear: AirMedium, count: int, within_s: float = 2.0) -> list[tuple[str, bytes]]:
+    """What `ear` heard, looking until `count` frames came: two sent in the
+    same breath do not always land together on a loaded host."""
+    import time
+    got: list[tuple[str, bytes]] = []
+    deadline = time.monotonic() + within_s
+    while len(got) < count and time.monotonic() < deadline:
+        got += ear.poll_named()
+    return got
+
+
 def test_a_packet_after_the_sweep_does_not_overwrite_what_the_node_sends(
         tmp_path: Path) -> None:
     """What happened on the air on 2026-10-03: left in RX after its sweep, a
@@ -219,7 +230,7 @@ def test_a_packet_after_the_sweep_does_not_overwrite_what_the_node_sends(
         node.pump()
         window(node, [SET_PACKET_PARAMS, 0x00, 0x08, 0x00, 4, 0x01, 0x00], later)
         window(node, [SET_TX, 0, 0, 0], later)
-        sent = {name: lora.decode(frame).payload for name, frame in ear.poll_named()}
+        sent = {name: lora.decode(frame).payload for name, frame in _heard(ear, 2)}
         assert sent == {"node": b"mine", "other": b"thei"}
         assert node.heard == 0
     finally:
@@ -252,7 +263,7 @@ def test_a_listener_knows_who_sent_each_frame(tmp_path: Path) -> None:
     try:
         _transmit(one, b"a", 0)
         _transmit(two, b"b", 0)
-        assert sorted(name for name, _frame in ear.poll_named()) == ["one", "two"]
+        assert sorted(name for name, _frame in _heard(ear, 2)) == ["one", "two"]
     finally:
         for radio in (one, two):
             radio.air.close()

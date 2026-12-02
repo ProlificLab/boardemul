@@ -26,6 +26,7 @@ def _loopback_is_not_instant(request, monkeypatch):
     and needs none of this."""
     if request.node.get_closest_marker("slow"):
         return
+    import select
     import time
 
     from emu.devices import air
@@ -33,7 +34,13 @@ def _loopback_is_not_instant(request, monkeypatch):
     drain = air.AirMedium._drain
 
     def landed_first(self):
-        time.sleep(0.003)
+        # Up to 20 ms for the first to land (a loaded host was seen past
+        # 3 ms), then 5 more for any sent with it.
+        try:
+            select.select([self.sock], [], [], 0.02)
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.005)
         return drain(self)
 
     monkeypatch.setattr(air.AirMedium, "_drain", landed_first)
