@@ -28,6 +28,7 @@
 #include "hw/core/cpu.h"
 #include "sysemu/reset.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <signal.h>
@@ -103,40 +104,6 @@ typedef struct QEMU_PACKED {
     uint32_t value;
 } BridgeResponse;
 
-static bool bridge_write_all(EspBusBridge *s, const void *buf, size_t len)
-{
-    const uint8_t *p = buf;
-    while (len) {
-        ssize_t n = send(s->fd, p, len, MSG_NOSIGNAL);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
-static bool bridge_read_fd(int fd, void *buf, size_t len)
-{
-    uint8_t *p = buf;
-    while (len) {
-        ssize_t n = recv(fd, p, len, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
 /* Runs in the main loop with the BQL already held, which is what makes calling
  * qemu_set_irq from here safe. */
 static void bridge_irq_readable(void *opaque)
@@ -144,7 +111,7 @@ static void bridge_irq_readable(void *opaque)
     EspBusBridge *s = opaque;
     BridgeIrqMessage msg;
 
-    if (!bridge_read_fd(s->irqfd, &msg, sizeof(msg))) {
+    if (!esp_channel_recv_all(s->irqfd, &msg, sizeof(msg))) {
         qemu_set_fd_handler(s->irqfd, NULL, NULL, NULL);
         close(s->irqfd);
         s->irqfd = -1;
@@ -154,23 +121,6 @@ static void bridge_irq_readable(void *opaque)
         return;
     }
     qemu_set_irq(qdev_get_gpio_in(s->intc_dev, msg.source), msg.level);
-}
-
-static bool bridge_read_all(EspBusBridge *s, void *buf, size_t len)
-{
-    uint8_t *p = buf;
-    while (len) {
-        ssize_t n = recv(s->fd, p, len, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
 }
 
 /* A dead socket must not take the guest down with it: report once, then behave
@@ -190,11 +140,11 @@ static bool bridge_transact(EspBusBridge *s, const BridgeRequest *req,
     if (s->broken) {
         return false;
     }
-    if (!bridge_write_all(s, req, sizeof(*req))) {
+    if (!esp_channel_send_all(s->fd, req, sizeof(*req))) {
         bridge_fail(s, "send failed");
         return false;
     }
-    if (!bridge_read_all(s, rsp, sizeof(*rsp))) {
+    if (!esp_channel_recv_all(s->fd, rsp, sizeof(*rsp))) {
         bridge_fail(s, "recv failed");
         return false;
     }
@@ -207,7 +157,7 @@ static bool bridge_post(EspBusBridge *s, const BridgeRequest *req)
     if (s->broken) {
         return false;
     }
-    if (!bridge_write_all(s, req, sizeof(*req))) {
+    if (!esp_channel_send_all(s->fd, req, sizeof(*req))) {
         bridge_fail(s, "send failed");
         return false;
     }
@@ -431,7 +381,6 @@ static void bridge_realize(DeviceState *dev, Error **errp)
 {
     bridge_catch_faults();
     EspBusBridge *s = ESP_BUS_BRIDGE(dev);
-    struct sockaddr_un addr;
 
     if (!s->socket_path) {
         error_setg(errp, "esp-bus-bridge: 'socket' property is required");
@@ -439,10 +388,6 @@ static void bridge_realize(DeviceState *dev, Error **errp)
     }
     if (!s->size) {
         error_setg(errp, "esp-bus-bridge: 'size' property is required");
-        return;
-    }
-    if (strlen(s->socket_path) >= sizeof(addr.sun_path)) {
-        error_setg(errp, "esp-bus-bridge: socket path too long");
         return;
     }
     if (!bridge_parse_gates(s, errp)) {
@@ -461,42 +406,15 @@ static void bridge_realize(DeviceState *dev, Error **errp)
         s->intc_dev = DEVICE(intc);
     }
 
-    s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    s->fd = esp_channel_connect("esp-bus-bridge", s->socket_path, errp);
     if (s->fd < 0) {
-        error_setg_errno(errp, errno, "esp-bus-bridge: socket()");
-        return;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    pstrcpy(addr.sun_path, sizeof(addr.sun_path), s->socket_path);
-    if (connect(s->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        error_setg_errno(errp, errno, "esp-bus-bridge: connect(%s)",
-                         s->socket_path);
-        close(s->fd);
-        s->fd = -1;
         return;
     }
 
     if (s->irq_socket_path) {
-        struct sockaddr_un iaddr;
 
-        if (strlen(s->irq_socket_path) >= sizeof(iaddr.sun_path)) {
-            error_setg(errp, "esp-bus-bridge: irq socket path too long");
-            return;
-        }
-        s->irqfd = socket(AF_UNIX, SOCK_STREAM, 0);
+        s->irqfd = esp_channel_connect("esp-bus-bridge", s->irq_socket_path, errp);
         if (s->irqfd < 0) {
-            error_setg_errno(errp, errno, "esp-bus-bridge: irq socket()");
-            return;
-        }
-        memset(&iaddr, 0, sizeof(iaddr));
-        iaddr.sun_family = AF_UNIX;
-        pstrcpy(iaddr.sun_path, sizeof(iaddr.sun_path), s->irq_socket_path);
-        if (connect(s->irqfd, (struct sockaddr *)&iaddr, sizeof(iaddr)) < 0) {
-            error_setg_errno(errp, errno, "esp-bus-bridge: irq connect(%s)",
-                             s->irq_socket_path);
-            close(s->irqfd);
-            s->irqfd = -1;
             return;
         }
         qemu_set_fd_handler(s->irqfd, bridge_irq_readable, NULL, s);

@@ -52,6 +52,7 @@
 #include "sysemu/reset.h"
 #include "hw/core/cpu.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <gcrypt.h>
@@ -2163,19 +2164,11 @@ static void wifi_realize(DeviceState *dev, Error **errp)
      * silence forty seconds into a scan. */
     s->frames_fd = -1;
     if (s->frames_path) {
-        struct sockaddr_un at = { .sun_family = AF_UNIX };
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-
-        pstrcpy(at.sun_path, sizeof(at.sun_path), s->frames_path);
-        if (fd < 0 || connect(fd, (struct sockaddr *)&at, sizeof(at)) < 0) {
-            error_setg_errno(errp, errno, "esp-wifi-mac: no frame peer at %s",
-                             s->frames_path);
-            if (fd >= 0) {
-                close(fd);
-            }
+        s->frames_fd = esp_channel_connect("esp-wifi-mac frame peer",
+                                           s->frames_path, errp);
+        if (s->frames_fd < 0) {
             return;
         }
-        s->frames_fd = fd;
     }
     s->gated = g_strcmp0(getenv("BOARDEMUL_PHY_GATES"), "0") != 0;
     s->any_descriptor = getenv("BOARDEMUL_WIFI_ANYDESC") != NULL;

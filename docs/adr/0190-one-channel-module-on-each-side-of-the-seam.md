@@ -72,3 +72,15 @@ run with it.
 - **Rewriting the board models in another language** (raised in the same
   review). The profile of ADR 0176 puts 2.6 % of the guest thread in the
   bridge to Python; the language is not where the time goes.
+
+## Done — 2026-12-02
+
+Every listener on the Python side opens its channel through
+`emu/channel.py`; the six C devices that connected by hand include
+`qemu-patch/esp_channel.h` (329 lines out, 48 in). Built warning-free in
+WSL. The slow tier's boots of both boards, a described board, the Max's
+WiFi join and the OTG cable pass over Unix sockets, and again with
+`BOARDEMUL_CHANNEL=tcp`, every channel then on the loopback: the transport
+a Windows run needs works end to end, on Linux. A TCP address is reserved
+-- bound -- when it is asked for, so a board names its port in QEMU's
+arguments at build time and its channel listens on that very port.

@@ -36,6 +36,7 @@
 #include "sysemu/reset.h"
 #include "qemu/timer.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -154,42 +155,6 @@ struct EspI2cMaster {
     int fd;
     bool broken;
 };
-
-static bool i2c_send_all(EspI2cMaster *s, const void *buf, size_t len)
-{
-    const uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = send(s->fd, p, len, MSG_NOSIGNAL);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
-static bool i2c_recv_all(EspI2cMaster *s, void *buf, size_t len)
-{
-    uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = recv(s->fd, p, len, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
 
 static void i2c_fail(EspI2cMaster *s, const char *what)
 {
@@ -334,16 +299,16 @@ static bool i2c_exchange(EspI2cMaster *s, uint32_t rlen)
     req.rlen = (uint16_t)rlen;
     req.pad = 0;
 
-    if (!i2c_send_all(s, &req, sizeof(req)) ||
-        (s->pending_len && !i2c_send_all(s, s->pending, s->pending_len)) ||
-        !i2c_recv_all(s, &reply, sizeof(reply))) {
+    if (!esp_channel_send_all(s->fd, &req, sizeof(req)) ||
+        (s->pending_len && !esp_channel_send_all(s->fd, s->pending, s->pending_len)) ||
+        !esp_channel_recv_all(s->fd, &reply, sizeof(reply))) {
         i2c_fail(s, "exchange failed");
         return false;
     }
     s->pending_len = 0;
     s->exchanged = true;
     if (rlen) {
-        if (!i2c_recv_all(s, s->rxfifo, rlen)) {
+        if (!esp_channel_recv_all(s->fd, s->rxfifo, rlen)) {
             i2c_fail(s, "short read");
             return false;
         }
@@ -591,14 +556,9 @@ static const MemoryRegionOps i2c_ops = {
 static void i2c_realize(DeviceState *dev, Error **errp)
 {
     EspI2cMaster *s = ESP_I2C_MASTER(dev);
-    struct sockaddr_un addr;
 
     if (!s->socket_path) {
         error_setg(errp, "esp-i2c-master: 'socket' property is required");
-        return;
-    }
-    if (strlen(s->socket_path) >= sizeof(addr.sun_path)) {
-        error_setg(errp, "esp-i2c-master: socket path too long");
         return;
     }
     if (s->irq_source >= 0) {
@@ -613,19 +573,8 @@ static void i2c_realize(DeviceState *dev, Error **errp)
         qemu_register_reset(i2c_reset, s);
     }
 
-    s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    s->fd = esp_channel_connect("esp-i2c-master", s->socket_path, errp);
     if (s->fd < 0) {
-        error_setg_errno(errp, errno, "esp-i2c-master: socket()");
-        return;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    pstrcpy(addr.sun_path, sizeof(addr.sun_path), s->socket_path);
-    if (connect(s->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        error_setg_errno(errp, errno, "esp-i2c-master: connect(%s)",
-                         s->socket_path);
-        close(s->fd);
-        s->fd = -1;
         return;
     }
 

@@ -41,6 +41,7 @@
 #include "hw/core/cpu.h"
 #include "sysemu/cpu-timers.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -68,42 +69,6 @@ typedef struct QEMU_PACKED {
 #define LINE_LEFT 0xFF
 #define LINES_MAX 64
 
-static bool clock_read_all(int fd, void *buf, size_t len)
-{
-    uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = recv(fd, p, len, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
-static bool clock_send_all(int fd, const void *buf, size_t len)
-{
-    const uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
 /* One barrier: say the time, wait to be let go, move the lines it names. */
 static bool clock_barrier(EspGuestClock *s, int64_t now)
 {
@@ -111,15 +76,15 @@ static bool clock_barrier(EspGuestClock *s, int64_t now)
     uint32_t count;
 
     stq_le_p(frame, (uint64_t)now);
-    if (!clock_send_all(s->fd, frame, sizeof(frame))
-        || !clock_read_all(s->fd, &count, sizeof(count))) {
+    if (!esp_channel_send_all(s->fd, frame, sizeof(frame))
+        || !esp_channel_recv_all(s->fd, &count, sizeof(count))) {
         return false;
     }
     count = le32_to_cpu(count);
     for (uint32_t i = 0; i < count; i++) {
         EspClockLine line;
 
-        if (!clock_read_all(s->fd, &line, sizeof(line))) {
+        if (!esp_channel_recv_all(s->fd, &line, sizeof(line))) {
             return false;
         }
         if (i >= LINES_MAX || line.level == LINE_LEFT) {
@@ -173,28 +138,14 @@ static void clock_tick(void *opaque)
 static void clock_realize(DeviceState *dev, Error **errp)
 {
     EspGuestClock *s = ESP_GUEST_CLOCK(dev);
-    struct sockaddr_un addr = { 0 };
 
     s->fd = -1;
     if (!s->socket_path) {
         error_setg(errp, "esp-guest-clock: needs socket=PATH");
         return;
     }
-    if (strlen(s->socket_path) >= sizeof(addr.sun_path)) {
-        error_setg(errp, "esp-guest-clock: socket path too long");
-        return;
-    }
-    s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    s->fd = esp_channel_connect("esp-guest-clock", s->socket_path, errp);
     if (s->fd < 0) {
-        error_setg_errno(errp, errno, "esp-guest-clock: socket()");
-        return;
-    }
-    addr.sun_family = AF_UNIX;
-    pstrcpy(addr.sun_path, sizeof(addr.sun_path), s->socket_path);
-    if (connect(s->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        error_setg_errno(errp, errno, "esp-guest-clock: connect(%s)", s->socket_path);
-        close(s->fd);
-        s->fd = -1;
         return;
     }
     if (!s->period_ms) {

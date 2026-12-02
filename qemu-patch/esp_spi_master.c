@@ -34,6 +34,7 @@
 #include "qom/object.h"
 #include "hw/misc/esp_board_glue.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -245,42 +246,6 @@ static bool spi_drives_miso(EspSpiMaster *s, int cs)
     return cs >= 0 && (s->miso_mask & (1u << cs)) != 0;
 }
 
-static bool spi_write_all(EspSpiMaster *s, const void *buf, size_t len)
-{
-    const uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = send(s->fd, p, len, MSG_NOSIGNAL);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
-static bool spi_read_all(EspSpiMaster *s, void *buf, size_t len)
-{
-    uint8_t *p = buf;
-
-    while (len) {
-        ssize_t n = recv(s->fd, p, len, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        p += n;
-        len -= n;
-    }
-    return true;
-}
-
 static void spi_fail(EspSpiMaster *s, const char *what)
 {
     if (!s->broken) {
@@ -396,8 +361,8 @@ static EspSpiBusyReply spi_ask_busy(EspSpiMaster *s, EspSpiSegment *seg)
     if (s->broken || s->fd < 0) {
         return reply;
     }
-    if (!spi_write_all(s, seg, sizeof(*seg)) ||
-        !spi_read_all(s, &reply, sizeof(reply))) {
+    if (!esp_channel_send_all(s->fd, seg, sizeof(*seg)) ||
+        !esp_channel_recv_all(s->fd, &reply, sizeof(reply))) {
         spi_fail(s, "busy exchange failed");
         memset(&reply, 0, sizeof(reply));
         reply.line = LINE_LEFT;
@@ -443,7 +408,7 @@ static void spi_offer_settle(EspSpiMaster *s)
     seg.len = s->offer_used;
     seg.at_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->offer_used = 0;
-    if (!spi_write_all(s, &seg, sizeof(seg))) {
+    if (!esp_channel_send_all(s->fd, &seg, sizeof(seg))) {
         spi_fail(s, "send failed");
     }
 }
@@ -486,8 +451,8 @@ static void spi_flush(EspSpiMaster *s)
     seg.pad = 0;
     seg.len = s->buffered;
     seg.at_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    if (!spi_write_all(s, &seg, sizeof(seg)) ||
-        !spi_write_all(s, s->buffer, s->buffered)) {
+    if (!esp_channel_send_all(s->fd, &seg, sizeof(seg)) ||
+        !esp_channel_send_all(s->fd, s->buffer, s->buffered)) {
         spi_fail(s, "send failed");
     }
     s->buffered = 0;
@@ -552,12 +517,12 @@ static void spi_duplex(EspSpiMaster *s, uint8_t *data, uint32_t len)
     seg.pad = 0;
     seg.len = len;
     seg.at_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    if (!spi_write_all(s, &seg, sizeof(seg)) ||
-        !spi_write_all(s, data, len) ||
-        !spi_read_all(s, data, len) ||
-        !spi_read_all(s, &offered, sizeof(offered)) ||
+    if (!esp_channel_send_all(s->fd, &seg, sizeof(seg)) ||
+        !esp_channel_send_all(s->fd, data, len) ||
+        !esp_channel_recv_all(s->fd, data, len) ||
+        !esp_channel_recv_all(s->fd, &offered, sizeof(offered)) ||
         offered > SPI_OFFER_MAX ||
-        !spi_read_all(s, s->offer, offered)) {
+        !esp_channel_recv_all(s->fd, s->offer, offered)) {
         spi_fail(s, "duplex exchange failed");
         memset(data, 0, len);
         return;
@@ -751,7 +716,7 @@ static void spi_cs_changed(void *opaque, unsigned pin, int level)
         spi_line_apply(line, reply);
         return;
     }
-    if (!spi_write_all(s, &seg, sizeof(seg))) {
+    if (!esp_channel_send_all(s->fd, &seg, sizeof(seg))) {
         spi_fail(s, "send failed");
     }
 }
@@ -841,29 +806,13 @@ static const MemoryRegionOps spi_ops = {
 static void spi_realize(DeviceState *dev, Error **errp)
 {
     EspSpiMaster *s = ESP_SPI_MASTER(dev);
-    struct sockaddr_un addr;
 
     if (!s->socket_path) {
         error_setg(errp, "esp-spi-master: 'socket' property is required");
         return;
     }
-    if (strlen(s->socket_path) >= sizeof(addr.sun_path)) {
-        error_setg(errp, "esp-spi-master: socket path too long");
-        return;
-    }
-    s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    s->fd = esp_channel_connect("esp-spi-master", s->socket_path, errp);
     if (s->fd < 0) {
-        error_setg_errno(errp, errno, "esp-spi-master: socket()");
-        return;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    pstrcpy(addr.sun_path, sizeof(addr.sun_path), s->socket_path);
-    if (connect(s->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        error_setg_errno(errp, errno, "esp-spi-master: connect(%s)",
-                         s->socket_path);
-        close(s->fd);
-        s->fd = -1;
         return;
     }
 

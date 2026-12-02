@@ -33,6 +33,7 @@
 #include "hw/misc/esp_board_glue.h"
 #include "sysemu/reset.h"
 
+#include "hw/misc/esp_channel.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -518,22 +519,12 @@ static void gpio_host_readable(void *opaque)
 {
     EspGpioBlock *s = opaque;
     EspGpioInputMessage msg;
-    uint8_t *p = (uint8_t *)&msg;
-    size_t left = sizeof(msg);
 
-    while (left) {
-        ssize_t n = recv(s->fd, p, left, 0);
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            qemu_set_fd_handler(s->fd, NULL, NULL, NULL);
-            close(s->fd);
-            s->fd = -1;
-            return;
-        }
-        p += n;
-        left -= n;
+    if (!esp_channel_recv_all(s->fd, &msg, sizeof(msg))) {
+        qemu_set_fd_handler(s->fd, NULL, NULL, NULL);
+        close(s->fd);
+        s->fd = -1;
+        return;
     }
     gpio_drive_input(s, msg.pin, msg.level);
 }
@@ -598,50 +589,18 @@ static void gpio_realize(DeviceState *dev, Error **errp)
     }
 
     if (s->socket_path) {
-        struct sockaddr_un addr;
-
-        if (strlen(s->socket_path) >= sizeof(addr.sun_path)) {
-            error_setg(errp, "esp-gpio-block: socket path too long");
-            return;
-        }
-        s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        s->fd = esp_channel_connect("esp-gpio-block", s->socket_path, errp);
         if (s->fd < 0) {
-            error_setg_errno(errp, errno, "esp-gpio-block: socket()");
-            return;
-        }
-        memset(&addr, 0, sizeof(addr));
-        addr.sun_family = AF_UNIX;
-        pstrcpy(addr.sun_path, sizeof(addr.sun_path), s->socket_path);
-        if (connect(s->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-            error_setg_errno(errp, errno, "esp-gpio-block: connect(%s)",
-                             s->socket_path);
-            close(s->fd);
-            s->fd = -1;
             return;
         }
         qemu_set_fd_handler(s->fd, gpio_host_readable, NULL, s);
     }
 
     if (s->report_path && s->report_path[0]) {
-        struct sockaddr_un to;
-
-        if (strlen(s->report_path) >= sizeof(to.sun_path)) {
-            error_setg(errp, "esp-gpio-block: report path too long");
-            return;
-        }
-        /* A socket the board listens on before QEMU starts (ADR 0151). */
-        s->report_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        memset(&to, 0, sizeof(to));
-        to.sun_family = AF_UNIX;
-        pstrcpy(to.sun_path, sizeof(to.sun_path), s->report_path);
-        if (s->report_fd < 0 ||
-            connect(s->report_fd, (struct sockaddr *)&to, sizeof(to)) < 0) {
-            error_setg_errno(errp, errno, "esp-gpio-block: report to %s",
-                             s->report_path);
-            if (s->report_fd >= 0) {
-                close(s->report_fd);
-                s->report_fd = -1;
-            }
+        /* A channel the board listens on before QEMU starts (ADR 0151). */
+        s->report_fd = esp_channel_connect("esp-gpio-block report",
+                                           s->report_path, errp);
+        if (s->report_fd < 0) {
             return;
         }
     }

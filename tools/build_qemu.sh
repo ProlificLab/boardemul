@@ -98,7 +98,8 @@ if [[ -n "${EXPERIMENTS}" ]]; then
 fi
 
 echo "==> installing BoardEmul sources"
-cp "${REPO_ROOT}/qemu-patch/esp_board_glue.h" "${SRC}/include/hw/misc/"
+cp "${REPO_ROOT}/qemu-patch/esp_board_glue.h" "${REPO_ROOT}/qemu-patch/esp_channel.h" \
+   "${SRC}/include/hw/misc/"
 MESON_FILE="${SRC}/hw/misc/meson.build"
 for f in esp_bus_bridge esp_gpio_block esp_spi_master esp_i2c_master esp_i2s_master esp_ble_core esp_wifi_mac \
          esp_usb_serial_jtag esp_usb_otg esp_guest_clock; do
