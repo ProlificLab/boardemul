@@ -126,14 +126,21 @@ def find_qemu(explicit: str | None = None) -> Path:
     env = os.environ.get("BOARDEMUL_QEMU")
     if env and Path(env).is_file():
         return Path(env)
-    local = REPO_ROOT / "third_party" / "qemu" / "build" / "qemu-system-xtensa"
+    # A Windows host takes only a QEMU built for Windows (ADR 0191): the
+    # Linux build beside it, made in the container, is not one it can start.
+    if os.name == "nt":
+        local = REPO_ROOT / "third_party" / "qemu" / "build-win" / "qemu-system-xtensa.exe"
+        hint = "tools/build_qemu_windows.sh in an MSYS2 MINGW64 shell"
+    else:
+        local = REPO_ROOT / "third_party" / "qemu" / "build" / "qemu-system-xtensa"
+        hint = "tools/build_qemu.sh"
     if local.is_file():
         return local
     found = shutil.which("qemu-system-xtensa")
     if found:
         return Path(found)
     raise FileNotFoundError(
-        "no qemu-system-xtensa found. Run tools/build_qemu.sh, or set "
+        f"no qemu-system-xtensa found. Run {hint}, or set "
         "BOARDEMUL_QEMU to a built binary."
     )
 

@@ -697,15 +697,23 @@ def local_air_base(root: Path) -> str:
 
 
 def runs_natively() -> bool:
-    """Whether a run can start on this host as it is (ADR 0140).
+    """Whether a run can start on this host as it is (ADR 0140, 0191).
 
-    The board models talk to QEMU over Unix sockets, and QEMU is built in
-    the build container as a Linux program; a Python without AF_UNIX is a
-    host where neither holds. BOARDEMUL_RUN_IN=native|container overrides."""
+    A POSIX host does. A Windows host does once it has a QEMU built for
+    Windows: its channels are then loopback TCP (ADR 0190); until then its
+    runs go into the build container. BOARDEMUL_RUN_IN=native|container
+    overrides."""
     forced = os.environ.get("BOARDEMUL_RUN_IN", "").lower()
     if forced in ("native", "container"):
         return forced == "native"
-    return hasattr(socket, "AF_UNIX")
+    if hasattr(socket, "AF_UNIX"):
+        return True
+    from emu.run import find_qemu
+    try:
+        find_qemu()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def container_name(root: Path, outdir: Path) -> str:

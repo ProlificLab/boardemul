@@ -20,11 +20,20 @@
 #include "qapi/error.h"
 #include "qemu/cutils.h"
 
+#ifdef _WIN32
+/* Winsock comes with QEMU's osdep, which also wraps socket(), connect(),
+ * send(), recv() and close() so a socket is an fd here as elsewhere
+ * (include/sysemu/os-win32.h). Windows has no SIGPIPE to suppress. */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#else
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#endif
 
 #define ESP_CHANNEL_TCP "tcp:"
 
@@ -73,6 +82,12 @@ static inline int esp_channel_connect(const char *who, const char *address,
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         return fd;
     } else {
+#ifdef _WIN32
+        /* The board side listens on TCP on Windows (ADR 0190, 0191). */
+        error_setg(errp, "%s: '%s' is a path; on Windows a channel is "
+                   "tcp:HOST:PORT", who, address);
+        return -1;
+#else
         struct sockaddr_un un = { .sun_family = AF_UNIX };
 
         if (strlen(address) >= sizeof(un.sun_path)) {
@@ -89,6 +104,7 @@ static inline int esp_channel_connect(const char *who, const char *address,
             return -1;
         }
         return fd;
+#endif
     }
 }
 

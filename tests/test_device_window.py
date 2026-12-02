@@ -149,7 +149,18 @@ def test_the_host_decides_where_a_run_starts(monkeypatch):
     assert device_folder.runs_natively()
     monkeypatch.delenv("BOARDEMUL_RUN_IN")
     import socket
-    assert device_folder.runs_natively() == hasattr(socket, "AF_UNIX")
+    from emu import run
+    if hasattr(socket, "AF_UNIX"):
+        assert device_folder.runs_natively()
+    else:
+        # Windows: natively once it has a QEMU of its own (ADR 0191).
+        monkeypatch.setattr(run, "find_qemu", lambda: Path("qemu-system-xtensa.exe"))
+        assert device_folder.runs_natively()
+
+        def none():
+            raise FileNotFoundError("no qemu")
+        monkeypatch.setattr(run, "find_qemu", none)
+        assert not device_folder.runs_natively()
 
 
 def test_a_container_run_without_docker_says_so(tmp_path, firmware, fake_build,
