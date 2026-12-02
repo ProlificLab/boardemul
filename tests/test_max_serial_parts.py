@@ -147,5 +147,5 @@ def test_the_max_puts_its_modem_on_the_second_uart_and_its_receiver_on_the_third
     hw = board.build(tmp_path)
     args = hw.qemu_args()
     serials = [args[i + 1] for i, a in enumerate(args) if a == "-serial"]
-    assert serials == [f"unix:{hw.modem.socket_path}", f"unix:{hw.gps.socket_path}"]
+    assert serials == [hw.modem.qemu_serial, hw.gps.qemu_serial]
     assert any(a.startswith("esp-guest-clock,socket=") for a in args)

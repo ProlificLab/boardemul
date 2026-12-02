@@ -326,7 +326,7 @@ class Board:
             uarts[1] = self.modem
         for number in range(1, max(uarts, default=0) + 1):
             link = uarts.get(number)
-            args += ["-serial", f"unix:{link.socket_path}" if link else "null"]
+            args += ["-serial", link.qemu_serial if link else "null"]
         return args
 
 

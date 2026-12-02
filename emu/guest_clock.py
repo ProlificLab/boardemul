@@ -16,11 +16,12 @@ clock. That is how boards on one air keep one time.
 from __future__ import annotations
 
 import logging
-import os
 import socket
 import struct
 import threading
 from pathlib import Path
+
+from emu.channel import Address, Listener, address_at, recv_exact
 
 log = logging.getLogger("clock")
 
@@ -34,7 +35,9 @@ LINE_LEFT = 0xFF
 class GuestClock:
     def __init__(self, socket_path: str | Path, quantum_ns: int = 0,
                  on_barrier=None):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self.quantum_ns = quantum_ns
         # Called with the guest's time at each barrier; returns the lines to
         # move. Set by the board once the parts it speaks for exist.
@@ -50,11 +53,8 @@ class GuestClock:
         return spec + (f",quantum_ns={self.quantum_ns}" if self.quantum_ns else "")
 
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
+        self.socket_path = self._listener.address.for_qemu()
         threading.Thread(target=self._serve, name="clock", daemon=True).start()
 
     def stop(self) -> None:
@@ -64,8 +64,6 @@ class GuestClock:
                 self._listener.close()
             except OSError:
                 pass
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
 
     def seconds(self) -> float | None:
         """The latest guest time heard, or None before the first tick."""
@@ -82,7 +80,7 @@ class GuestClock:
 
     def _serve(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         log.info("guest clock connected%s",
@@ -105,7 +103,7 @@ class GuestClock:
     def _barriers(self, conn: socket.socket) -> None:
         """Each tick waits for its answer: the guest stands still until then."""
         while not self._stop.is_set():
-            frame = _recv(conn, FRAME.size)
+            frame = recv_exact(conn, FRAME.size)
             if frame is None:
                 return
             (self._ns,) = FRAME.unpack(frame)
@@ -126,16 +124,3 @@ class GuestClock:
                 conn.sendall(answer)
             except OSError:
                 return
-
-
-def _recv(conn: socket.socket, count: int) -> bytes | None:
-    buf = b""
-    while len(buf) < count:
-        try:
-            chunk = conn.recv(count - len(buf))
-        except OSError:
-            return None
-        if not chunk:
-            return None
-        buf += chunk
-    return buf

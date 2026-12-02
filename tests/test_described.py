@@ -107,9 +107,13 @@ def _serials(board) -> list[str]:
             for i, a in enumerate(args) if a == "-serial"]
 
 
-def test_the_described_max_has_the_hand_written_ones_parts(tmp_path):
+def test_the_described_max_has_the_hand_written_ones_parts(tmp_path, monkeypatch):
     """Its parts, selects, addresses and UARTs are emu/board.py's; its chip
     is the T-Deck's, as every described board's (ADR 0184, decision 3)."""
+    # The wiring is compared, not the transport: name the channels by path
+    # on every host (ADR 0190).
+    from emu import channel
+    monkeypatch.setattr(channel, "unix_sockets", lambda: True)
     from emu import board as max_board
 
     made = max_board.build(tmp_path / "hand")

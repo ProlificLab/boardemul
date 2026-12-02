@@ -27,7 +27,6 @@ Reply:
 from __future__ import annotations
 
 import logging
-import os
 import socket
 import struct
 import threading
@@ -35,6 +34,8 @@ from collections import deque
 from pathlib import Path
 
 from emu.peripherals.i2c import I2CDevice
+
+from emu.channel import Address, Listener, address_at, recv_exact
 
 log = logging.getLogger("i2c")
 
@@ -47,7 +48,9 @@ class I2CServer:
 
     def __init__(self, socket_path: str | Path, devices: list[I2CDevice],
                  name: str = "i2c0"):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self.name = name
         self.devices: dict[int, I2CDevice] = {d.address: d for d in devices}
         self._listener: socket.socket | None = None
@@ -61,11 +64,8 @@ class I2CServer:
         self.history: deque[tuple[int, bytes, bytes]] = deque(maxlen=64)
 
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
+        self.socket_path = self._listener.address.for_qemu()
         threading.Thread(target=self._serve, name=self.name, daemon=True).start()
 
     def stop(self) -> None:
@@ -76,22 +76,20 @@ class I2CServer:
                     sock.close()
                 except OSError:
                     pass
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
 
     def _serve(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         self._conn = conn
         log.info("%s controller connected, %d device(s)", self.name, len(self.devices))
         while not self._stop.is_set():
-            header = self._recv(conn, REQUEST.size)
+            header = recv_exact(conn, REQUEST.size)
             if header is None:
                 return
             addr, flags, wlen, rlen, _pad = REQUEST.unpack(header)
-            written = self._recv(conn, wlen) if wlen else b""
+            written = recv_exact(conn, wlen) if wlen else b""
             if written is None:
                 return
             self.transactions += 1
@@ -129,16 +127,3 @@ class I2CServer:
         # The verbose bus log promises every transaction; this is the I2C half.
         log.debug("%s 0x%02x wrote %s read %s", self.name, addr, written.hex(), data.hex())
         return acked, data.ljust(rlen, b"\xff")[:rlen]
-
-    @staticmethod
-    def _recv(conn: socket.socket, count: int) -> bytes | None:
-        buf = b""
-        while len(buf) < count:
-            try:
-                chunk = conn.recv(count - len(buf))
-            except OSError:
-                return None
-            if not chunk:
-                return None
-            buf += chunk
-        return buf

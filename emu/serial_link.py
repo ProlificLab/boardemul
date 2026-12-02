@@ -17,11 +17,12 @@ chance to react to what arrived and a chance to speak unprompted.
 from __future__ import annotations
 
 import logging
-import os
 import selectors
 import socket
 import threading
 from pathlib import Path
+
+from emu.channel import Address, Listener, address_at, recv_exact
 
 log = logging.getLogger("serial")
 
@@ -47,7 +48,9 @@ class SerialServer:
 
     def __init__(self, socket_path: str | Path, device: SerialDevice,
                  name: str = "uart"):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self.name = name
         self.device = device
         self._listener: socket.socket | None = None
@@ -56,12 +59,18 @@ class SerialServer:
         self.bytes_in = 0
         self.bytes_out = 0
 
+    @property
+    def qemu_serial(self) -> str:
+        """The UART's `-serial` argument: QEMU's own socket chardev, Unix or
+        loopback TCP as the channel is (ADR 0190)."""
+        address = self._listener.address if self._listener else self.address
+        if address.path is not None:
+            return f"unix:{address.path.as_posix()}"
+        return address.for_qemu()          # tcp:127.0.0.1:PORT, a client
+
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
+        self.socket_path = self._listener.address.for_qemu()
         threading.Thread(target=self._serve, name=self.name, daemon=True).start()
 
     def stop(self) -> None:
@@ -72,8 +81,6 @@ class SerialServer:
                     sock.close()
                 except OSError:
                     pass
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
 
     def _send(self, conn: socket.socket, data: bytes) -> bool:
         if not data:
@@ -87,7 +94,7 @@ class SerialServer:
 
     def _serve(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         self._conn = conn

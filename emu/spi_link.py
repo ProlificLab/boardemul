@@ -35,6 +35,8 @@ import struct
 import threading
 from pathlib import Path
 
+from emu.channel import Address, Listener, address_at, recv_exact
+
 log = logging.getLogger("spi")
 
 SEGMENT = struct.Struct("<BBBBIQ")
@@ -125,7 +127,9 @@ class SpiServer:
 
     def __init__(self, socket_path: str | Path,
                  device: SpiDevice | dict[int, SpiDevice]):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self.devices: dict[int, SpiDevice] = (
             dict(device) if isinstance(device, dict) else {0: device})
         # Chip selects the controller clocked bytes into with nothing on
@@ -147,11 +151,8 @@ class SpiServer:
         return self.devices.get(0)
 
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
+        self.socket_path = self._listener.address.for_qemu()
         self._thread = threading.Thread(target=self._serve, name="spi", daemon=True)
         self._thread.start()
 
@@ -163,23 +164,21 @@ class SpiServer:
                     sock.close()
                 except OSError:
                     pass
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
 
     def _serve(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         self._conn = conn
         log.info("spi controller connected")
         while not self._stop.is_set():
-            header = self._recv(conn, SEGMENT.size)
+            header = recv_exact(conn, SEGMENT.size)
             if header is None:
                 return
             kind, dc, cs, _pad, length, at_ns = SEGMENT.unpack(header)
             # A skip counts bytes the part already gave; none follow it.
-            payload = self._recv(conn, length) if length and kind != SEG_SKIP else b""
+            payload = recv_exact(conn, length) if length and kind != SEG_SKIP else b""
             if payload is None:
                 return
             self.segments += 1
@@ -258,16 +257,3 @@ class SpiServer:
         except OSError:
             return False
         return True
-
-    @staticmethod
-    def _recv(conn: socket.socket, count: int) -> bytes | None:
-        buf = b""
-        while len(buf) < count:
-            try:
-                chunk = conn.recv(count - len(buf))
-            except OSError:
-                return None
-            if not chunk:
-                return None
-            buf += chunk
-        return buf

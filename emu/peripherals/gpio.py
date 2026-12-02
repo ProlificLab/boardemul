@@ -18,11 +18,12 @@ two words, matching esp_gpio_block.c:
 from __future__ import annotations
 
 import logging
-import os
 import socket
 import struct
 import threading
 from pathlib import Path
+
+from emu.channel import Address, Listener, address_at, recv_exact
 
 log = logging.getLogger("gpio")
 
@@ -38,7 +39,9 @@ class GpioClient:
     """
 
     def __init__(self, socket_path: str | Path):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self._listener: socket.socket | None = None
         self._conn: socket.socket | None = None
         self._lock = threading.Lock()
@@ -46,16 +49,13 @@ class GpioClient:
         self.sent = 0
 
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
+        self.socket_path = self._listener.address.for_qemu()
         threading.Thread(target=self._accept, name="gpio", daemon=True).start()
 
     def _accept(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         with self._lock:
@@ -109,5 +109,3 @@ class GpioClient:
                 self._conn.close()
         if self._listener:
             self._listener.close()
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
