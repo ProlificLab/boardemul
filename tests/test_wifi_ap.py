@@ -461,10 +461,12 @@ def test_a_host_that_cannot_be_reached_resets_the_guest(uplinked) -> None:
 
 def test_a_name_off_the_lan_is_looked_up_through_the_host(uplinked) -> None:
     """With an uplink the NTP names are no longer the gateway's, and a name the
-    zone does not hold is forwarded; the answer comes a tick later."""
+    zone does not hold is forwarded; the answer comes when the host's lookup
+    does -- usually a tick later, sometimes (a fast resolver) at once."""
     assert "pool.ntp.org" not in uplinked.zone and "lilygo.local" in uplinked.zone
-    assert uplinked.take(_udp_frame(53, _dns_query("localhost")), 1, 100) is None
-    reply = _udp_payload(_until(uplinked, lambda f: _src_ip(f) == SERVER_IP))
+    at_once = uplinked.take(_udp_frame(53, _dns_query("localhost")), 1, 100)
+    frame = at_once.frame if at_once is not None and _src_ip(at_once.frame) == SERVER_IP         else _until(uplinked, lambda f: _src_ip(f) == SERVER_IP)
+    reply = _udp_payload(frame)
     assert int.from_bytes(reply[2:4], "big") & 0x0F == 0
     assert bytes([127, 0, 0, 1]) in reply
 
