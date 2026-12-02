@@ -11,7 +11,6 @@ raises would otherwise hang the guest forever rather than fail visibly.
 from __future__ import annotations
 
 import logging
-import os
 import selectors
 import socket
 import struct
@@ -19,6 +18,8 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+
+from emu.channel import Address, Listener, address_at, recv_exact
 
 log = logging.getLogger("bus")
 
@@ -79,13 +80,14 @@ class BusServer:
     """Accepts one connection per bridge instance and services them until
     stopped. Runs on its own thread so the caller can supervise QEMU."""
 
-    def __init__(self, socket_path: str | Path, regions: list[Region]):
-        self.socket_path = str(socket_path)
+    def __init__(self, socket_path: str | Path | Address, regions: list[Region]):
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
         self.regions = sorted(regions, key=lambda r: r.base)
         self._sel = selectors.DefaultSelector()
         self._bound: dict[socket.socket, Region | None] = {}
         self.irq_channel: IrqChannel | None = None
-        self._listener: socket.socket | None = None
+        self._listener: Listener | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.accesses = 0
@@ -109,14 +111,15 @@ class BusServer:
                 return r
         return None
 
+    @property
+    def socket_path(self) -> str:
+        """Where QEMU's bridge connects: the channel's address (ADR 0190)."""
+        return (self._listener.address if self._listener else self.address).for_qemu()
+
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(16)
+        self._listener = Listener(self.address)
         self._listener.setblocking(False)
-        self._sel.register(self._listener, selectors.EVENT_READ, self._accept)
+        self._sel.register(self._listener.sock, selectors.EVENT_READ, self._accept)
         self._started = time.monotonic()
         self._thread = threading.Thread(target=self._serve, name="bus", daemon=True)
         self._thread.start()
@@ -129,12 +132,11 @@ class BusServer:
             self._thread.join(timeout=3)
         if self._listener:
             self._listener.close()
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
 
-    def _accept(self, listener: socket.socket) -> None:
-        conn, _ = listener.accept()
-        conn.setblocking(True)
+    def _accept(self, _listening: socket.socket) -> None:
+        conn = self._listener.accept()
+        if conn is None:
+            return
         # Each bridge instance owns exactly one window, so the region behind a
         # connection never changes. Resolving it once removes a linear scan
         # from the per-access path, which measured ~25 us of the ~95 us round
@@ -146,7 +148,7 @@ class BusServer:
         self._sel.register(conn, selectors.EVENT_READ, self._service)
 
     def _service(self, conn: socket.socket) -> None:
-        raw = self._recv_exact(conn, REQUEST.size)
+        raw = recv_exact(conn, REQUEST.size)
         if raw is None:
             self._sel.unregister(conn)
             self._bound.pop(conn, None)
@@ -212,19 +214,6 @@ class BusServer:
             self._bound.pop(conn, None)
             conn.close()
 
-    @staticmethod
-    def _recv_exact(conn: socket.socket, n: int) -> bytes | None:
-        buf = b""
-        while len(buf) < n:
-            try:
-                chunk = conn.recv(n - len(buf))
-            except OSError:
-                return None
-            if not chunk:
-                return None
-            buf += chunk
-        return buf
-
     def _serve(self) -> None:
         while not self._stop.is_set():
             for key, _ in self._sel.select(timeout=0.2):
@@ -255,26 +244,30 @@ class IrqChannel:
     can be raised at any moment regardless of what the guest is doing.
     """
 
-    def __init__(self, socket_path: str | Path):
-        self.socket_path = str(socket_path)
-        self._listener: socket.socket | None = None
+    def __init__(self, socket_path: str | Path | Address):
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self._listener: Listener | None = None
         self._conn: socket.socket | None = None
         self._levels: dict[int, int] = {}
         self._lock = threading.Lock()
         self.sent = 0
 
+    @property
+    def socket_path(self) -> str:
+        """Where QEMU's bridge connects: the channel's address (ADR 0190)."""
+        return (self._listener.address if self._listener else self.address).for_qemu()
+
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
         threading.Thread(target=self._accept, name="irq", daemon=True).start()
 
     def _accept(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
+            return
+        if conn is None:
             return
         with self._lock:
             self._conn = conn
@@ -299,5 +292,3 @@ class IrqChannel:
                 self._conn.close()
         if self._listener:
             self._listener.close()
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
