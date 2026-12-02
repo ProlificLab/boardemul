@@ -58,10 +58,25 @@ class Address:
         return self.for_qemu()
 
 
+# Ports handed out by address_at() and bound already, until a Listener takes
+# its socket: a board writes QEMU's arguments when it is built, before its
+# channels listen, so a port has to be known -- and kept -- from then on.
+_reserved: dict[int, socket.socket] = {}
+
+
+def reserve_tcp() -> Address:
+    """A loopback port, bound now and held for the Listener that asks for it."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind((LOOPBACK, 0))
+    port = sock.getsockname()[1]
+    _reserved[port] = sock
+    return Address.tcp(port)
+
+
 def address_at(path: Path | str) -> Address:
     """The address for a channel whose Unix socket would be `path`: that
-    path, or a loopback port on a host without Unix sockets."""
-    return Address.unix(path) if unix_sockets() else Address.tcp()
+    path, or a loopback port, reserved now, on a host without Unix sockets."""
+    return Address.unix(path) if unix_sockets() else reserve_tcp()
 
 
 class Listener:
@@ -77,8 +92,12 @@ class Listener:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.bind(str(address.path))
         else:
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.bind((LOOPBACK, address.port or 0))
+            reserved = _reserved.pop(address.port, None) if address.port else None
+            if reserved is not None:
+                self.sock = reserved
+            else:
+                self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self.sock.bind((LOOPBACK, address.port or 0))
             address = Address.tcp(self.sock.getsockname()[1])
         self.sock.listen(backlog)
         self.address = address

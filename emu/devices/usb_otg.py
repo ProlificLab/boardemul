@@ -31,7 +31,6 @@ the data OUT endpoint a packet at a time.
 from __future__ import annotations
 
 import logging
-import os
 import selectors
 import socket
 import struct
@@ -39,6 +38,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+
+from emu.channel import Address, Listener, address_at
 
 log = logging.getLogger("usb")
 
@@ -306,10 +307,12 @@ class OtgCable:
 
     def __init__(self, socket_path: str | Path,
                  sink: Callable[[bytes], None] | None = None):
-        self.socket_path = str(socket_path)
+        self.address = socket_path if isinstance(socket_path, Address) \
+            else address_at(socket_path)
+        self.socket_path = self.address.for_qemu()
         self._lock = threading.RLock()
         self._conn: socket.socket | None = None
-        self._listener: socket.socket | None = None
+        self._listener: Listener | None = None
         self._stop = threading.Event()
         self._log_handle = None
         self._mirror = None
@@ -322,17 +325,16 @@ class OtgCable:
     # ---------------------------------------------------- QEMU's side
 
     def qemu_args(self) -> list[str]:
-        return ["-chardev", f"socket,id=otg,path={self.socket_path}",
+        # QEMU's own socket chardev, at the channel's address (ADR 0190).
+        where = f"path={self.address.path.as_posix()}" if self.address.path is not None \
+            else f"host=127.0.0.1,port={self.address.port}"
+        return ["-chardev", f"socket,id=otg,{where}",
                 "-device", "esp-usb-otg,chardev=otg,id=otg"]
 
     # ----------------------------------------------------- the socket
 
     def start(self) -> None:
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.socket_path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
         threading.Thread(target=self._accept, name="usb-otg", daemon=True).start()
 
     def stop(self) -> None:
@@ -343,13 +345,11 @@ class OtgCable:
                     sock.close()
                 except OSError:
                     pass
-        if self._listener is not None and os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
         self.close()
 
     def _accept(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         self.serve(conn)

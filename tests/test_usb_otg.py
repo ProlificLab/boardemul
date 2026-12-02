@@ -235,9 +235,13 @@ def test_the_cable_frames_messages_both_ways() -> None:
 
 
 def test_the_cable_asks_qemu_for_the_controller_on_its_socket() -> None:
-    cable = u.OtgCable("/out/otg.sock")
+    from emu.channel import Address
+    cable = u.OtgCable(Address.unix("/out/otg.sock"))
     assert cable.qemu_args() == ["-chardev", "socket,id=otg,path=/out/otg.sock",
                                  "-device", "esp-usb-otg,chardev=otg,id=otg"]
+    # Where there are no Unix sockets, QEMU's chardev is told a port (ADR 0190).
+    cable = u.OtgCable(Address.tcp(4242))
+    assert cable.qemu_args()[1] == "socket,id=otg,host=127.0.0.1,port=4242"
 
 
 def test_the_ports_log_grows_locally_when_the_runs_folder_is_shared(

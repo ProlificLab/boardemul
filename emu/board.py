@@ -41,6 +41,7 @@ from emu.peripherals.gpio import GpioClient
 from emu.png import FrameWriter
 from emu.peripherals.i2c import I2CDevice
 from emu.spi_link import SpiDevice, SpiServer
+from emu.channel import address_at
 from emu.run_folder import RunFolder
 
 log = logging.getLogger("board")
@@ -346,6 +347,8 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
     the T-Deck's devices (ADRs 0137, 0148), so this board takes all of them.
     """
     run = RunFolder.at(outdir)
+    # Bound now when it is TCP, so QEMU's arguments can name it (ADR 0190).
+    wifi_address = address_at(run.socket("wifi")) if wifi_ap else None
     # Sound out and in (ADR 0146), on the chip's controllers (ADR 0148).
     sound = ""
     if audio:
@@ -427,7 +430,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # firmware's scan runs and correctly finds nothing.
         f"esp-wifi-mac,base=0x{WIFI_MAC_BASE:x},irq={IRQ_WIFI_MAC}"
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={run.socket('wifi')}" if wifi_ap else ""),
+           f",frames={wifi_address.for_qemu()}" if wifi_ap else ""),
         # The chip's I2S controllers and Bluetooth core (ADR 0148).
         f"esp-i2s-master,name=i2s0,base=0x{I2S0_BASE:x},"
         f"periph={GDMA_PERIPH_I2S0}" + sound.format(name="i2s0"),
@@ -444,7 +447,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # The network, and the peer that answers for it (ADR 0064).
         # With the NAT and the forwarded ports, if asked for (ADRs 0097, 0164).
         from emu.devices.wifi_ap import FrameChannel, build_access_point
-        frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap))
+        frames = FrameChannel(wifi_address, build_access_point(wifi_ap))
 
     # The host on the cable to the chip's USB OTG controller (ADR 0166).
     usb = OtgCable.logging_to(run.socket("otg"),

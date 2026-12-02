@@ -24,6 +24,8 @@ import socket
 import struct
 from pathlib import Path
 
+from emu.channel import Address, Listener, address_at
+
 STEPS = 16
 OFF_NS = 1_000_000
 SIG_GPIO_OUT = 256          # SIG_GPIO_OUT_IDX, gpio_sig_map.h
@@ -38,19 +40,18 @@ class GpioReports:
     stream rather than datagrams, which Linux queues ten of by default: one
     change of brightness is thirty edges inside a few microseconds."""
 
-    def __init__(self, path: Path):
-        self.path = Path(path)
+    def __init__(self, path: Path | Address):
         self.conn: socket.socket | None = None
         self.pending = b""
-        self.listener: socket.socket | None = None
-        if not hasattr(socket, "AF_UNIX"):
-            # A host where no run starts natively (ADR 0140): the board is
-            # built, as fast tests build it, and hears nothing.
+        address = path if isinstance(path, Address) else address_at(path)
+        # Where the GPIO block connects (ADR 0190).
+        self.socket_path = address.for_qemu()
+        self.listener: Listener | None = None
+        if address.path is not None and not hasattr(socket, "AF_UNIX"):
+            # Named by path on a host without Unix sockets (a test comparing
+            # wiring): the board is built and hears nothing.
             return
-        self.path.unlink(missing_ok=True)
-        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.listener.bind(str(self.path))
-        self.listener.listen(1)
+        self.listener = Listener(address, backlog=1)
         self.listener.setblocking(False)
 
     def poll(self) -> list[tuple[int, int, int, int]]:
@@ -59,10 +60,12 @@ class GpioReports:
             return []
         if self.conn is None:
             try:
-                self.conn, _ = self.listener.accept()
-                self.conn.setblocking(False)
-            except (BlockingIOError, InterruptedError, OSError):
+                self.conn = self.listener.accept()
+            except OSError:
                 return []
+            if self.conn is None:
+                return []
+            self.conn.setblocking(False)
         while True:
             try:
                 data = self.conn.recv(65536)
@@ -82,10 +85,10 @@ class GpioReports:
         return found
 
     def close(self) -> None:
-        for sock in (self.conn, self.listener):
-            if sock is not None:
-                sock.close()
-        self.path.unlink(missing_ok=True)
+        if self.conn is not None:
+            self.conn.close()
+        if self.listener is not None:
+            self.listener.close()
 
 
 class Backlight:

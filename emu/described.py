@@ -47,6 +47,7 @@ from emu.peripherals.gpio import GpioClient
 from emu.png import FrameWriter
 from emu.serial_link import SerialServer
 from emu.spi_link import SpiServer
+from emu.channel import address_at
 from emu.run_folder import RunFolder
 
 CHIPS = ("esp32s3",)
@@ -302,6 +303,8 @@ def build(desc: Description, outdir: Path, air: str | None = None,
     the T-Deck: the same parts, made the same way, on the description's pins."""
     run = RunFolder.at(outdir)
     run.path.mkdir(parents=True, exist_ok=True)   # a board may have no screen to make it
+    # Bound now when it is TCP, so QEMU's arguments can name it (ADR 0190).
+    wifi_address = address_at(run.socket("wifi")) if wifi_ap else None
     sound = ""
     if audio:
         run.audio.mkdir(parents=True, exist_ok=True)
@@ -419,7 +422,7 @@ def build(desc: Description, outdir: Path, air: str | None = None,
     devices = [
         f"esp-gpio-block,base=0x{chip.GPIO_BASE:x},irq={chip.IRQ_GPIO},"
         f"socket={gpio.socket_path},"
-        f"report={reports.path},report_pins=0x{report_pins:x}",
+        f"report={reports.socket_path},report_pins=0x{report_pins:x}",
         spec,
         f"esp-i2c-master,name=i2c0,base=0x{chip.I2C0_BASE:x},irq={chip.IRQ_I2C_EXT0},"
         f"socket={buses[0].socket_path}",
@@ -431,14 +434,14 @@ def build(desc: Description, outdir: Path, air: str | None = None,
         f"periph={chip.GDMA_PERIPH_I2S1}" + sound.format(name="i2s1"),
         f"esp-wifi-mac,base=0x{chip.WIFI_MAC_BASE:x},irq={chip.IRQ_WIFI_MAC}"
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={run.socket('wifi')}"
+           f",frames={wifi_address.for_qemu()}"
            if wifi_ap else ""),
         f"esp-ble-core,base=0x{chip.BLE_CORE_BASE:x},irq={chip.IRQ_RWBLE}"
         + (f",air={ble_air},airname={air_name or run.tag}" if ble_air else "")
         + (f",airhost={air_host()}" if ble_air and air_host() != AIR_LOOPBACK
            else ""),
     ]
-    frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap)) \
+    frames = FrameChannel(wifi_address, build_access_point(wifi_ap)) \
         if wifi_ap else None
     usb = OtgCable.logging_to(run.socket("otg"),
                               run.log("otg"))

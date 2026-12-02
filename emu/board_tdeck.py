@@ -47,6 +47,7 @@ from emu.peripherals.adc import SarAdc
 from emu.peripherals.gpio import GpioClient
 from emu.inputs import InputTail
 from emu.spi_link import SpiServer
+from emu.channel import address_at
 from emu.run_folder import RunFolder
 
 log = logging.getLogger("tdeck")
@@ -208,6 +209,8 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
           audio: bool = False, mic: str | None = None,
           air_name: str | None = None) -> Board:
     run = RunFolder.at(outdir)
+    # Bound now when it is TCP, so QEMU's arguments can name it (ADR 0190).
+    wifi_address = address_at(run.socket("wifi")) if wifi_ap else None
     panel = St7789Panel(run.frames_dir)
     panel.writer = FrameWriter()        # off the SPI thread (ADR 0175)
     # Sound out and in (ADR 0146): either controller may play or record, so
@@ -284,7 +287,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         f"esp-gpio-block,base=0x{GPIO_BASE:x},irq={IRQ_GPIO},"
         f"socket={gpio.socket_path},"
         # The backlight's pin, reported with what drives it (ADR 0151).
-        f"report={reports.path},report_pins=0x{1 << TFT_BACKLIGHT:x}",
+        f"report={reports.socket_path},report_pins=0x{1 << TFT_BACKLIGHT:x}",
         f"esp-spi-master,name=spi2,base=0x{SPI2_BASE:x},"
         f"cs_gpio={TFT_CS_PIN},cs1_gpio={RADIO_CS_PIN},cs2_gpio={SD_CS_PIN},"
         f"busy1_gpio={RADIO_BUSY_PIN},reset1_gpio={RADIO_RST_PIN},"
@@ -315,7 +318,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # paces those itself now, on the guest's clock. Short, so that a
         # handshake message waits milliseconds rather than a beacon period.
         + (f",beacon-ms={min(wifi_ap[1], 5)},ap-channel={wifi_ap[2] or 1}"
-           f",frames={run.socket('wifi')}"
+           f",frames={wifi_address.for_qemu()}"
            if wifi_ap else ""),
         f"esp-ble-core,base=0x{BLE_CORE_BASE:x},irq={IRQ_RWBLE}"
         # Its address on the air, when it is not loopback (ADR 0145).
@@ -330,7 +333,7 @@ def build(outdir: Path, air: str | None = None, ble_air: str | None = None,
         # And, if asked for, the NAT that takes its traffic past the LAN
         # (ADR 0097); the frame channel starts and stops it.
         # And the ports of the host forwarded into the LAN (ADR 0164).
-        frames = FrameChannel(run.socket("wifi"), build_access_point(wifi_ap))
+        frames = FrameChannel(wifi_address, build_access_point(wifi_ap))
     # The host on the cable to the chip's USB OTG controller: Meshtastic's
     # Serial is TinyUSB's CDC port on it (ADRs 0158, 0166).
     usb = OtgCable.logging_to(run.socket("otg"),

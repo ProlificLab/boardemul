@@ -37,6 +37,8 @@ from pathlib import Path
 from emu import ccmp, dhcp, dns, factory, tcp, wpa2
 from emu.uplink import TCP_BUFFER, Uplink
 
+from emu.channel import Address, Listener, address_at, recv_exact
+
 log = logging.getLogger("wifi")
 
 REQ_TX = 1
@@ -1476,10 +1478,10 @@ def build_access_point(wifi_ap: tuple) -> AccessPoint:
 class FrameChannel:
     """The socket the device asks down. One connection, one peer, one thread."""
 
-    def __init__(self, path: str | Path, point: AccessPoint):
-        self.path = str(path)
+    def __init__(self, path: str | Path | Address, point: AccessPoint):
+        self.address = path if isinstance(path, Address) else address_at(path)
         self.point = point
-        self._listener: socket.socket | None = None
+        self._listener: Listener | None = None
         self._conn: socket.socket | None = None
         self._stop = threading.Event()
         self.gaps: list[float] = []
@@ -1488,11 +1490,7 @@ class FrameChannel:
         self.tuned: dict[int, int] = {}
 
     def start(self) -> None:
-        if os.path.exists(self.path):
-            os.unlink(self.path)
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(self.path)
-        self._listener.listen(1)
+        self._listener = Listener(self.address, backlog=1)
         threading.Thread(target=self._serve, name="wifi-ap", daemon=True).start()
         if self.point.host is not None:
             self.point.host.start()
@@ -1507,36 +1505,22 @@ class FrameChannel:
                     sock.close()
                 except OSError:
                     pass
-        if os.path.exists(self.path):
-            try:
-                os.unlink(self.path)
-            except OSError:
-                pass
-
-    def _recv(self, conn: socket.socket, want: int) -> bytes | None:
-        out = b""
-        while len(out) < want:
-            chunk = conn.recv(want - len(out))
-            if not chunk:
-                return None
-            out += chunk
-        return out
 
     def _serve(self) -> None:
         try:
-            conn, _ = self._listener.accept()
+            conn = self._listener.accept()
         except OSError:
             return
         self._conn = conn
         log.info("the access point's frame channel is connected")
         try:
             while not self._stop.is_set():
-                head = self._recv(conn, HEAD.size)
+                head = recv_exact(conn, HEAD.size)
                 if head is None:
                     break
                 started = time.monotonic()
                 kind, channel, length, clock, free = HEAD.unpack(head)
-                frame = self._recv(conn, length) if length else b""
+                frame = recv_exact(conn, length) if length else b""
                 if length and frame is None:
                     break
                 # Where the station was tuned, request by request: the record of

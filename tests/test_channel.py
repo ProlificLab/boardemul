@@ -98,3 +98,19 @@ def test_accept_gives_up_after_its_timeout():
         assert listener.accept(timeout=0.1) is None
     finally:
         listener.close()
+
+
+def test_a_tcp_address_is_known_and_kept_before_its_listener_starts(monkeypatch, tmp_path):
+    """A board writes QEMU's arguments when it is built; the port in them is
+    the one its channel then listens on."""
+    monkeypatch.setattr(channel, "unix_sockets", lambda: False)
+    address = channel.address_at(tmp_path / "x.sock")
+    assert address.port and address.port > 0
+    listener = Listener(address)
+    try:
+        assert listener.address == address
+        client = _connect(address)
+        assert listener.accept(timeout=5) is not None
+        client.close()
+    finally:
+        listener.close()
