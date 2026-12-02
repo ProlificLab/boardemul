@@ -29,6 +29,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from emu import home as user_home
 from emu import sdimage
 
 FORMAT = 1
@@ -790,8 +791,8 @@ class RunHandle:
                  extra: tuple[str, ...] = ()):
         self.device = device
         self.extra = extra             # per-run wiring: --wifi-ap, --air…
-        runs = (logs or Path(__file__).resolve().parent.parent / "logs") \
-            / "devices" / device.name
+        # The user's logs (ADR 0183), where the page reads runs back from.
+        runs = (logs or user_home.logs()) / "devices" / device.name
         runs.mkdir(parents=True, exist_ok=True)
         index = 1
         while (runs / str(index)).exists():
