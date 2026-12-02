@@ -195,3 +195,4 @@ superseded ADR is marked superseded and points forward.
 | [0187](0187-a-key-is-held-for-its-time-on-the-guest-s-clock.md) | A key is held for its time on the guest's clock | Accepted |
 | [0188](0188-the-library-talks-bluetooth-through-a-central-the-page-runs.md) | The library talks Bluetooth through a central the page runs | Accepted |
 | [0189](0189-an-indirect-jump-finds-its-next-block-without-the-main-loop.md) | An indirect jump finds its next block without the main loop | Rejected |
+| [0190](0190-one-channel-module-on-each-side-of-the-seam.md) | One channel module on each side of the seam, with a TCP adapter | Accepted |
