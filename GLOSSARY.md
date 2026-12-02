@@ -44,3 +44,9 @@ _Avoid_: device, peripheral, component
 **Peripheral**:
 A block inside the chip: an SPI controller, the WiFi MAC, a timer.
 _Avoid_: part, device
+
+**Run**:
+One start of a device, from power-on to stop, and the folder that keeps
+what it produced: its serial logs, its screens, what was typed into it.
+A device has many runs; each is numbered.
+_Avoid_: session, execution, launch
