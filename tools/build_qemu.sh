@@ -20,6 +20,17 @@ QEMU_REPO="https://github.com/espressif/qemu.git"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${REPO_ROOT}/third_party/qemu"
 BUILD="${SRC}/build"
+EXE=""
+EXTRA_CONFIGURE=()
+# In an MSYS2 shell (UCRT64), the same sources build a Windows QEMU beside the
+# Linux one, which the container may still use (ADR 0191). No slirp there:
+# MSYS2 has it only as a static library that drags a static glib in beside
+# the DLL one, and BoardEmul's network is its own (ADR 0064), not QEMU's.
+if [[ -n "${MSYSTEM:-}" ]]; then
+    BUILD="${SRC}/build-win"
+    EXE=".exe"
+    EXTRA_CONFIGURE=(--disable-slirp)
+fi
 
 sha_of() {
     git -C "${SRC}" rev-parse HEAD 2>/dev/null
@@ -123,6 +134,10 @@ sed -i "/esp_coproc_enable\.c/d" "${SRC}/hw/xtensa/meson.build"
 #   flash-writes-synchronously.patch      ADR 0115  issue 188
 #   rtc-light-sleep.patch                 ADR 0165  not yet offered
 #   io-anywhere-without-icount.patch      ADR 0170  QEMU core: not yet offered
+#   windows-bundle-copies.patch           ADR 0191  build script: copies where
+#                                         Windows refuses a symbolic link
+#   slirp-disable-honoured.patch          ADR 0191  build file: --disable-slirp
+#                                         left CONFIG_SLIRP set (fork only)
 # Nine more were carried until Espressif took them into esp-develop-9.2.2-20261109
 # (ADRs 0017, 0022, 0023, 0066, 0083, 0101, 0105, 0122, 0123; dropped by
 # ADR 0138). When one of these lands and the pinned tag moves past it,
@@ -130,7 +145,8 @@ sed -i "/esp_coproc_enable\.c/d" "${SRC}/hw/xtensa/meson.build"
 # Applied from patch files rather than by hand so that they are declared,
 # reviewed like anything else, and fail loudly if a tag bump moves the code.
 for name in icount-sleep-off-deterministic.patch flash-writes-synchronously.patch \
-            rtc-light-sleep.patch io-anywhere-without-icount.patch; do
+            rtc-light-sleep.patch io-anywhere-without-icount.patch \
+            windows-bundle-copies.patch slirp-disable-honoured.patch; do
     PATCH="${REPO_ROOT}/qemu-patch/${name}"
     if git -C "${SRC}" apply --reverse --check "${PATCH}" 2>/dev/null; then
         echo "==> ${name} already applied"
@@ -153,7 +169,7 @@ if [[ ! -f "${BUILD}/build.ninja" ]]; then
         --target-list=xtensa-softmmu \
         --disable-werror \
         --enable-trace-backends=log \
-        --enable-gcrypt )
+        --enable-gcrypt "${EXTRA_CONFIGURE[@]}" )
     # --enable-gcrypt is explicit: our esp_wifi_mac.c links gcrypt directly
     # for CCMP (ADRs 0092, 0094), and on a host that happens to carry gnutls,
     # configure's auto choice would skip gcrypt and the link would fail.
@@ -162,7 +178,12 @@ fi
 echo "==> building with $(nproc) jobs"
 ninja -C "${BUILD}"
 
-BIN="${BUILD}/qemu-system-xtensa"
+BIN="${BUILD}/qemu-system-xtensa${EXE}"
+if [[ -n "${EXE}" ]]; then
+    # The DLLs it was linked against, beside it, so it starts outside MSYS2.
+    ldd "${BIN}" | awk '$3 ~ /\/(ucrt64|mingw64)\// {print $3}' |
+        while read -r dll; do cp -u "${dll}" "${BUILD}/"; done
+fi
 echo
 echo "==> verifying"
 "${BIN}" --version | head -1

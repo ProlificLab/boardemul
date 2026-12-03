@@ -20,15 +20,32 @@ mingw64 environment, linked statically, with `--enable-gcrypt --enable-slirp`
 
 ## Decision
 
-1. **QEMU for Windows is built as Espressif builds it**: MSYS2 mingw64,
-   static, with BoardEmul's sources and carried patches installed the same
-   way as on Linux. `tools/build_qemu_windows.sh` runs in an MSYS2 shell and
-   writes `third_party/qemu/build-win/qemu-system-xtensa.exe`.
+1. **QEMU for Windows comes from the same script and sources**:
+   `tools/build_qemu.sh`, run in an MSYS2 UCRT64 shell, installs BoardEmul's
+   sources and carried patches as on Linux and writes
+   `third_party/qemu/build-win/qemu-system-xtensa.exe`, with the DLLs it
+   links against copied beside it so that it starts outside MSYS2. Three
+   things differ from Espressif's CI build, each for a reason found while
+   building:
+   - UCRT64 rather than mingw64, which no longer packages libslirp;
+   - `--disable-slirp`: MSYS2 has slirp only as a static library, and a
+     static slirp drags a static glib in beside the DLL one, so the link
+     fails on duplicate symbols. BoardEmul's network is its own (ADR 0064),
+     not QEMU's user-mode one;
+   - two more carried patches, both build-only: `windows-bundle-copies.patch`
+     copies where Windows refuses a symbolic link without Developer Mode,
+     and `slirp-disable-honoured.patch`, because the fork wraps slirp in a
+     `declare_dependency` that is always found and so left `CONFIG_SLIRP`
+     set after `--disable-slirp` (upstream QEMU has no such wrapper; to be
+     offered to Espressif).
 2. **The C side compiles for both**: `esp_channel.h` keeps only its TCP
-   branch on `_WIN32` (QEMU's wrappers do the rest); `MSG_NOSIGNAL` and
-   `MSG_DONTWAIT` give way to what Windows has (no SIGPIPE there; a socket
-   set non-blocking); the bus bridge's fault reporter, which needs glibc's
-   `execinfo.h`, is POSIX only.
+   branch on `_WIN32` (QEMU's wrappers do the rest); Windows has no
+   `MSG_DONTWAIT` and no SIGPIPE, so `ESP_MSG_DONTWAIT` is 0 there and
+   `esp_channel_never_wait()` sets the few channels that must never wait
+   (GPIO reports, plain clock ticks, BLE air) non-blocking once, and
+   `MSG_NOSIGNAL` is 0; the bus bridge's fault reporter, which needs glibc's
+   `execinfo.h` and POSIX signals, is Linux only. On Linux the compiled code
+   is unchanged.
 3. **On the Python side a host runs natively when it has a QEMU for it**,
    not when it has `AF_UNIX`: `runs_natively()` asks for the binary,
    `find_qemu` knows `.exe`, and channels are TCP there (ADR 0190).
@@ -46,7 +63,7 @@ mingw64 environment, linked statically, with `--enable-gcrypt --enable-slirp`
 
 **Costs, accepted**
 
-- MSYS2 and its mingw64 packages on the developer's machine to build QEMU
+- MSYS2 and its UCRT64 packages on the developer's machine to build QEMU
   (about 1 GB). A user of a release would get the built binary instead.
 - A second QEMU build to keep working; the fast tier cannot cover it, so it
   is a slow-tier and CI matter.

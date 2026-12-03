@@ -1,0 +1,27 @@
+diff --git a/scripts/symlink-install-tree.py b/scripts/symlink-install-tree.py
+index b725638..cce3b05 100644
+--- a/scripts/symlink-install-tree.py
++++ b/scripts/symlink-install-tree.py
+@@ -27,6 +27,22 @@ def destdir_join(d1: str, d2: str) -> str:
+         raise e
+     try:
+         os.symlink(source, bundle_dest)
++    except OSError as e:
++        if e.errno != errno.EEXIST and os.name == 'nt':
++            # Windows allows symbolic links only in Developer Mode or to an
++            # administrator; a copy serves the bundle as well (BoardEmul,
++            # ADR 0191).
++            # What is not built yet (a library) is not data QEMU reads at
++            # run time, and is left out.
++            import shutil
++            if os.path.isdir(source):
++                shutil.copytree(source, bundle_dest, dirs_exist_ok=True)
++            elif os.path.exists(source):
++                shutil.copy2(source, bundle_dest)
++            continue
++        if e.errno != errno.EEXIST:
++            print(f'error making symbolic link {dest}', file=sys.stderr)
++            raise e
+     except BaseException as e:
+         if not isinstance(e, OSError) or e.errno != errno.EEXIST:
+             if os.name == 'nt':
