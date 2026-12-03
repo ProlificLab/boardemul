@@ -53,8 +53,10 @@
 #include "hw/core/cpu.h"
 
 #include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
+#endif
 #include <gcrypt.h>
 
 #define TYPE_ESP_WIFI_MAC "esp-wifi-mac"

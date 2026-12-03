@@ -37,8 +37,10 @@
 #include "qemu/timer.h"
 
 #include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
+#endif
 
 OBJECT_DECLARE_SIMPLE_TYPE(EspI2cMaster, ESP_I2C_MASTER)
 

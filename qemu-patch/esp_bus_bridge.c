@@ -29,11 +29,13 @@
 #include "sysemu/reset.h"
 
 #include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <signal.h>
 #include <execinfo.h>
 #include <ucontext.h>
+#endif
 
 #define TYPE_ESP_BUS_BRIDGE "esp-bus-bridge"
 OBJECT_DECLARE_SIMPLE_TYPE(EspBusBridge, ESP_BUS_BRIDGE)
@@ -334,6 +336,7 @@ static bool bridge_parse_gates(EspBusBridge *s, Error **errp)
  * cannot be redirected. Reporting from inside the process costs nothing until
  * the fault, and leaves the timing alone.
  */
+#ifndef _WIN32
 static void bridge_report_fault(int sig, siginfo_t *info, void *context)
 {
     void *frames[48];
@@ -376,6 +379,12 @@ static void bridge_catch_faults(void)
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGABRT, &action, NULL);
 }
+#else
+/* glibc's backtrace and POSIX signals: the hatch is Linux only (ADR 0191). */
+static void bridge_catch_faults(void)
+{
+}
+#endif
 
 static void bridge_realize(DeviceState *dev, Error **errp)
 {

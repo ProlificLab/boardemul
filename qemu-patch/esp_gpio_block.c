@@ -34,8 +34,10 @@
 #include "sysemu/reset.h"
 
 #include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
+#endif
 
 OBJECT_DECLARE_SIMPLE_TYPE(EspGpioBlock, ESP_GPIO_BLOCK)
 
@@ -299,7 +301,7 @@ static void gpio_report(EspGpioBlock *s, unsigned pin, int level)
         !(s->report_pins & (1ULL << pin))) {
         return;
     }
-    if (send(s->report_fd, &msg, sizeof(msg), MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
+    if (send(s->report_fd, &msg, sizeof(msg), ESP_MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
         /* The board has gone, or is that far behind. */
     }
 }
@@ -603,6 +605,7 @@ static void gpio_realize(DeviceState *dev, Error **errp)
         if (s->report_fd < 0) {
             return;
         }
+        esp_channel_never_wait(s->report_fd);
     }
 
     memory_region_init_io(&s->iomem_lo, OBJECT(s), &gpio_ops, s,

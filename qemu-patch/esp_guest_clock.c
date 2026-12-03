@@ -42,8 +42,10 @@
 #include "sysemu/cpu-timers.h"
 
 #include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
+#endif
 
 #define TYPE_ESP_GUEST_CLOCK "esp-guest-clock"
 OBJECT_DECLARE_SIMPLE_TYPE(EspGuestClock, ESP_GUEST_CLOCK)
@@ -121,7 +123,7 @@ static void clock_tick(void *opaque)
         return;
     }
     stq_le_p(frame, (uint64_t)now);
-    n = send(s->fd, frame, sizeof(frame), MSG_DONTWAIT | MSG_NOSIGNAL);
+    n = send(s->fd, frame, sizeof(frame), ESP_MSG_DONTWAIT | MSG_NOSIGNAL);
     if (n == sizeof(frame)) {
         s->ticks++;
     } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -147,6 +149,10 @@ static void clock_realize(DeviceState *dev, Error **errp)
     s->fd = esp_channel_connect("esp-guest-clock", s->socket_path, errp);
     if (s->fd < 0) {
         return;
+    }
+    if (!s->quantum_ns) {
+        /* Plain ticks never wait; a barrier waits by design (ADR 0113). */
+        esp_channel_never_wait(s->fd);
     }
     if (!s->period_ms) {
         s->period_ms = 10;

@@ -27,7 +27,12 @@
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
+#include "qemu/sockets.h"
+/* No per-call "don't wait" on Windows: a socket used only that way is made
+ * non-blocking instead (esp_channel_never_wait). */
+#define ESP_MSG_DONTWAIT 0
 #else
+#define ESP_MSG_DONTWAIT MSG_DONTWAIT
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
@@ -106,6 +111,20 @@ static inline int esp_channel_connect(const char *who, const char *address,
         return fd;
 #endif
     }
+}
+
+/*
+ * For a socket every call on which passes ESP_MSG_DONTWAIT: on POSIX the flag
+ * does it per call; on Windows, which has no such flag, the socket itself is
+ * made non-blocking.
+ */
+static inline void esp_channel_never_wait(int fd)
+{
+#ifdef _WIN32
+    qemu_socket_set_nonblock(fd);
+#else
+    (void)fd;
+#endif
 }
 
 /* All `len` bytes to `fd`; false if the other end is gone. Never SIGPIPE. */

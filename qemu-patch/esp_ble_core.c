@@ -86,9 +86,12 @@
 #include "qapi/error.h"
 #include "qom/object.h"
 
+#include "hw/misc/esp_channel.h"
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 #include <dirent.h>
 #include <gcrypt.h>
 
@@ -713,6 +716,7 @@ static void ble_air_join(EspBleCore *s)
         return;
     }
     s->air_fd = fd;
+    esp_channel_never_wait(fd);
 
     snprintf(path, sizeof(path), "%s/%s.air", s->air,
              s->air_name && s->air_name[0] ? s->air_name : "ble");
@@ -909,7 +913,7 @@ static bool ble_air_poll(EspBleCore *s, uint8_t *frame, size_t room, size_t *got
     if (s->air_fd <= 0) {
         return false;
     }
-    n = recv(s->air_fd, frame, room, MSG_DONTWAIT);
+    n = recv(s->air_fd, frame, room, ESP_MSG_DONTWAIT);
     if (n <= 0) {
         return false;
     }
