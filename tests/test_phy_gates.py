@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu.board_tdeck import EXTRA_REGIONS, UNMODELLED, PhyGates  # noqa: E402
+from emu.chip import EXTRA_REGIONS, UNMODELLED, PhyGates  # noqa: E402
 
 # (address, bits) -> (where it was read, the instruction that waits on it)
 DOCUMENTED = {

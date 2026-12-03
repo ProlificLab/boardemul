@@ -3,8 +3,9 @@
 #
 # The LilyGO T-Deck as a board description (ADR 0184): an ESP32-S3 and the
 # catalogue parts on its pins, from the vendor's examples/UnitTest/utilities.h.
-# tests/test_described.py holds it to emu/board_tdeck.py part by part. Copy
-# it and change the pins for a board of your own.
+# It is the board `--board tdeck` runs (ADR 0193); tests/test_described.py
+# holds what it builds, part by part. Copy it and change the pins for a board
+# of your own.
 
 name = "T-Deck (described)"
 chip = "esp32s3"

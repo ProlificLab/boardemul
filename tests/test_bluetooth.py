@@ -16,9 +16,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu.board_tdeck import (  # noqa: E402
-    BLE_CORE_BASE, EXTRA_REGIONS, IRQ_RWBLE, TRACKBALL_PINS, UNMODELLED, build,
-)
+from emu import described  # noqa: E402
+from emu.chip import BLE_CORE_BASE, EXTRA_REGIONS, IRQ_RWBLE, UNMODELLED  # noqa: E402
+from emu.devices.tdeck_trackball import PINS as TRACKBALL_PINS  # noqa: E402
+
+
+def build(outdir):
+    return described.module(described.named("tdeck")).build(outdir)
 
 
 def test_the_exchange_memory_reaches_up_to_internal_sram() -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu.board import TraceRegion  # noqa: E402
+from emu.chip import TraceRegion  # noqa: E402
 from emu.bus import OP_READ, OP_RESET, OP_WRITE, Region  # noqa: E402
 from emu.devices.sdcard import SdCard  # noqa: E402
 from emu.peripherals.adc import SarAdc  # noqa: E402

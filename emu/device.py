@@ -185,8 +185,8 @@ class Device:
         return self.root / BOARD_FILE
 
     def description(self):
-        """The board description the device was made from, or None for one of
-        the hand-written boards (ADR 0184)."""
+        """The board description the device was made from, or None for a
+        board BoardEmul ships, which its name finds (ADRs 0184, 0193)."""
         if not self.board_file.is_file():
             return None
         from emu import described

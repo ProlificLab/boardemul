@@ -3,9 +3,9 @@
 #
 # The LilyGO T-Deck Max as a board description (ADR 0184): an ESP32-S3 and
 # the catalogue parts on its pins, from the vendor's
-# lib/TDeckMaxBoard/src/TDeckMaxBoard.h. tests/test_described.py holds its
-# parts to emu/board.py's. Its chip is the T-Deck's, as every described
-# board's is (decision 3), where the hand-written Max claims fewer windows.
+# lib/TDeckMaxBoard/src/TDeckMaxBoard.h. It is the board `--board tdeck-max`
+# runs (ADR 0193); tests/test_described.py holds what it builds, part by
+# part. Its chip is every board's (ADR 0184, decision 3).
 
 name = "T-Deck Max (described)"
 chip = "esp32s3"

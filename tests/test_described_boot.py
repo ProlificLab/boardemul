@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Prolific Lab
 # SPDX-License-Identifier: Apache-2.0
-"""The described T-Deck boots the vendor firmware as the hand-written one does
-(ADR 0184): through the FPU wall, to its card, its battery read and an
+"""A board run from its description file boots the vendor firmware
+(ADRs 0184, 0193): through the FPU wall, to its card, its battery read and an
 interface that keeps drawing, with the touch controller, the keyboard and the
 microphone codec answering where the description puts them.
 
@@ -90,7 +90,7 @@ def max_tapped(tmp_path_factory) -> Run:
 
 
 def test_the_described_max_draws_its_launcher_and_opens_settings(max_tapped: Run) -> None:
-    """The hand-written Max's golden frames, on the described one: the e-paper
+    """The Max's golden frames, from its description file: the e-paper
     draws the launcher, and a tap through the CST328 on its described line
     opens settings (tests/test_boot.py)."""
     assert "ictype:[328]" in max_tapped.uart

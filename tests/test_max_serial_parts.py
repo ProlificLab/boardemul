@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu import board  # noqa: E402
+from emu import described  # noqa: E402
 from emu.devices.gps import UBloxM10, checksum, ubx  # noqa: E402
 from emu.devices.modem import A7682E  # noqa: E402
 
@@ -144,7 +144,7 @@ def test_an_unmodelled_command_is_an_error_and_is_recorded() -> None:
 # -- the ports ----------------------------------------------------------------
 
 def test_the_max_puts_its_modem_on_the_second_uart_and_its_receiver_on_the_third(tmp_path) -> None:
-    hw = board.build(tmp_path)
+    hw = described.module(described.named("tdeck-max")).build(tmp_path)
     args = hw.qemu_args()
     serials = [args[i + 1] for i, a in enumerate(args) if a == "-serial"]
     assert serials == [hw.modem.qemu_serial, hw.gps.qemu_serial]

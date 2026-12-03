@@ -19,9 +19,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu import board, board_tdeck  # noqa: E402
+from emu import described  # noqa: E402
 
-BOARDS = {"tdeck-max": board, "tdeck": board_tdeck}
+BOARDS = {name: described.module(described.named(name)) for name in described.NAMED}
 
 
 @pytest.mark.parametrize("name", sorted(BOARDS))

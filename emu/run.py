@@ -29,12 +29,9 @@ from emu.run_folder import RunFolder  # noqa: E402
 from emu import windows_host  # noqa: E402
 from tools import mkflash  # noqa: E402
 from tools.fetch_firmware import companion_overlays as firmware_companions  # noqa: E402
-from emu import board  # noqa: E402
-from emu import board_tdeck  # noqa: E402
 from emu import described  # noqa: E402
 
 # The boards written by hand; any other is a description (ADR 0184).
-HAND_WRITTEN = ("tdeck-max", "tdeck")
 from emu.devices import lora  # noqa: E402
 from emu.devices.air import HOST as AIR_LOOPBACK, air_host  # noqa: E402
 from emu.serial_input import SerialBridge, SerialInput  # noqa: E402
@@ -459,10 +456,10 @@ def main(argv: list[str] | None = None) -> int:
     # and a flag only overrides where it also says something for this run.
     # A board by name, or one its user described (ADR 0184).
     description = None
-    if args.board is not None and args.board not in HAND_WRITTEN:
+    if args.board is not None and args.board not in described.NAMED:
         if not args.board.endswith(".toml"):
             raise SystemExit(f"--board {args.board}: the boards are "
-                             f"{', '.join(HAND_WRITTEN)}, or a description, NAME.toml")
+                             f"{', '.join(described.NAMED)}, or a description, NAME.toml")
         try:
             description = described.load(args.board)
         except described.DescriptionError as exc:
@@ -557,7 +554,8 @@ def main(argv: list[str] | None = None) -> int:
     if description is not None:
         hw_module = described.module(description)
     else:
-        hw_module = {"tdeck-max": board, "tdeck": board_tdeck}[board_name]
+        # Every board is a description; a name is a shipped one (ADR 0193).
+        hw_module = described.module(described.named(board_name))
     # SoC-level, so it applies with or without --bus: these describe the chip
     # the board is built around, not the peripherals we model in Python.
     for spec in hw_module.SOC_DEVICES:
@@ -660,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
     server: BusServer | None = None
     tail = None
     irq: IrqChannel | None = None
-    hw: board.Board | None = None
+    hw: described.Board | None = None
     # The digest of the device's card as loaded; None until it is, so a run
     # that failed to load it never writes the board's empty card over it.
     card_loaded: str | None = None

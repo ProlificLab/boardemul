@@ -18,7 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu.board import PhyGates, TraceRegion  # noqa: E402
+from emu.chip import PhyGates, TraceRegion  # noqa: E402
 from emu.bus import OP_READ, OP_READ_SEEN, OP_WRITE, REQUEST, RESPONSE, BusServer  # noqa: E402
 from emu.devices.ledc import Ledc  # noqa: E402
 from emu.peripherals.adc import SarAdc  # noqa: E402

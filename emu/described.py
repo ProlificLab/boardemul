@@ -4,12 +4,12 @@
 
 A board description is a TOML file (ADR 0184). `load()` reads one strictly and
 answers a `Description`, or raises `DescriptionError` naming what is wrong;
-`module()` turns a description into what `emu/run.py` builds a board from, the
-same three names a hand-written board module has: `SOC_DEVICES`, `build()` and
-`attach_input()`.
+`module()` turns a description into what `emu/run.py` builds a board from:
+`SOC_DEVICES`, `build()` and `attach_input()`. Every board is one, the two
+BoardEmul ships included (ADR 0193): `named()` loads those by name.
 
-The chip is the T-Deck's (decision 3): its windows, WiFi, Bluetooth, I2S and
-USB, from `emu/board_tdeck.py`. What a description adds is which parts are on
+The chip is the same for all (decision 3): its windows, WiFi, Bluetooth, I2S
+and USB, from `emu/chip.py`. What a description adds is which parts are on
 SPI2's three selects, on the two I2C buses, on the second UART and on plain
 pins.
 """
@@ -22,9 +22,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import os
 
-from emu import board_tdeck as chip
+from emu import board_input, chip
 from emu import sdimage
-from emu.board import Board
 from emu.bus import Region
 from emu.devices.air import HOST as AIR_LOOPBACK, AirMedium, air_host, keep_time
 from emu.devices.backlight import Backlight, GpioReports
@@ -54,7 +53,7 @@ CHIPS = ("esp32s3",)
 PIN_MAX = 48                # GPIO0..GPIO48 on the ESP32-S3
 SPI_SELECTS = 3             # what QEMU's SPI master offers (ADR 0184)
 SUFFIX = ("", "1", "2")     # its per-select property names: cs_gpio, cs1_gpio, ...
-SD_CARD_MB = chip.SD_CARD_MB    # a card's size when the description says none
+SD_CARD_MB = 32     # a card's size when the description says none (ADR 0033)
 
 
 # The Max's I2C parts that need nothing but their address.
@@ -135,6 +134,19 @@ class Description:
 
     def screen(self) -> Placed | None:
         return next((p for p in self.spi if CATALOGUE[p.part].screen), None)
+
+
+# The boards BoardEmul ships, each a description by its name (ADR 0193).
+SHIPPED = Path(__file__).resolve().parent / "boards"
+NAMED = ("tdeck-max", "tdeck")
+
+
+def named(name: str) -> Description:
+    """A shipped board's description, by the name a device folder keeps."""
+    if name not in NAMED:
+        raise DescriptionError(f"no board called {name!r}: the boards are "
+                               f"{', '.join(NAMED)}, or a description, NAME.toml")
+    return load(SHIPPED / f"{name}.toml")
 
 
 def load(path: str | Path) -> Description:
@@ -299,8 +311,8 @@ def build(desc: Description, outdir: Path, air: str | None = None,
           air_boards: int = 0, air_quantum_ns: int = 1_000_000,
           audio: bool = False, mic: str | None = None,
           air_name: str | None = None) -> Board:
-    """The board a description wires, as `emu/board_tdeck.py`'s build makes
-    the T-Deck: the same parts, made the same way, on the description's pins."""
+    """The board a description wires: the chip's devices and windows, and
+    each part the description places, on its pins."""
     run = RunFolder.at(outdir)
     run.path.mkdir(parents=True, exist_ok=True)   # a board may have no screen to make it
     # Bound now when it is TCP, so QEMU's arguments can name it (ADR 0190).
@@ -412,11 +424,7 @@ def build(desc: Description, outdir: Path, air: str | None = None,
             modem = SerialServer(run.socket("modem"), A7682E(), name="modem")
             modem_uart = number
 
-    regions: list[Region] = [chip._claim(n, b) for n, b in chip.UNMODELLED.items()]
-    for name, (base, size) in chip.EXTRA_REGIONS.items():
-        cls = {"PhyGates": chip.PhyGates, "SarAdc": chip.SarAdc}.get(
-            chip.EXTRA_CLASSES.get(name, ""), chip.TraceRegion)
-        regions.append(cls(name, base, size))
+    regions: list[Region] = chip.regions()
 
     report_pins = 1 << backlight_pin if backlight_pin is not None else 0
     devices = [
@@ -445,13 +453,12 @@ def build(desc: Description, outdir: Path, air: str | None = None,
         if wifi_ap else None
     usb = OtgCable.logging_to(run.socket("otg"),
                               run.log("otg"))
-    board = DescribedBoard(regions=regions, gpio=gpio, spi=spi, i2c0=buses[0],
-                           i2c1=buses[1], panel=panel or _NoScreen(), gps=receiver,
-                           gps_uart=receiver_uart, modem=modem,
-                           devices=devices, frames=frames, clock=clock, usb_otg=usb)
+    board = Board(regions=regions, gpio=gpio, spi=spi, i2c0=buses[0],
+                  i2c1=buses[1], panel=panel or _NoScreen(), gps=receiver,
+                  gps_uart=receiver_uart, modem=modem, modem_uart=modem_uart,
+                  devices=devices, frames=frames, clock=clock, usb_otg=usb)
     board.description = desc
     board.held_high = held_high
-    board.modem_uart = modem_uart
     parts = [d for b in buses for d in b.devices.values()]
     board.touch = next((d for d in parts if isinstance(d, GT911)), None)
     board.keypad = next((d for d in parts if isinstance(d, TDeckKeyboard)), None)
@@ -461,9 +468,49 @@ def build(desc: Description, outdir: Path, air: str | None = None,
     return board
 
 
-class DescribedBoard(Board):
-    """A board from a description. It drives no line it was not told of:
-    the hand-written boards' start() sets the Max's e-paper BUSY high."""
+@dataclass
+class Board:
+    """A built board: the links QEMU's devices connect to, the parts behind
+    them, and the windows the register bridge serves."""
+    regions: list[Region]
+    gpio: GpioClient
+    spi: SpiServer
+    i2c0: I2CServer
+    i2c1: I2CServer
+    panel: object           # whichever screen the board carries, or none
+    # The access point's frame channel, when a run asked for one. The MAC is
+    # a C device; what is on the air is this (ADR 0064).
+    frames: object | None = None
+    devices: list[str] = field(default_factory=list)
+    # A part on one of the machine's own UARTs. It needs no device of ours:
+    # the fork's controller already speaks to a character device, so a socket
+    # is the whole of it (ADR 0052). Each on the UART its description names.
+    gps: "SerialServer | None" = None
+    gps_uart: int = 1
+    modem: "SerialServer | None" = None
+    modem_uart: int = 1
+    # The guest's clock, for parts that keep the board's time (ADR 0104).
+    clock: "GuestClock | None" = None
+    # The host on the cable to the chip's USB OTG controller (ADR 0166).
+    usb_otg: "OtgCable | None" = None
+    # Lines that rest high from power-on, such as an e-paper's BUSY. The board
+    # drives no line it was not told of (ADR 0193).
+    held_high: list[int] = field(default_factory=list)
+
+    def region(self, name: str) -> "Region | None":
+        """A window's model by name, for a run that wants to report on it."""
+        return next((r for r in self.regions if r.name == name), None)
+
+    def stop(self) -> None:
+        for link in (self.spi, self.i2c0, self.i2c1, self.gpio,
+                     self.gps, self.modem, self.frames, self.clock, self.usb_otg):
+            if link:
+                link.stop()
+        # The last frames the guest drew are on disk before the run says it
+        # stopped (ADR 0175).
+        writer = getattr(self.panel, "writer", None)
+        if writer is not None:
+            writer.drain()
 
     def start(self) -> None:
         if self.clock:
@@ -481,12 +528,14 @@ class DescribedBoard(Board):
         if self.usb_otg is not None:
             self.usb_otg.start()
         # Set before QEMU connects; the client replays them on connect.
-        for pin in getattr(self, "held_high", ()):
+        for pin in self.held_high:
             self.gpio.drive(pin, 1)
 
     def qemu_args(self) -> list[str]:
-        """The hand-written boards' arguments, with each serial part on the
-        UART its description names."""
+        """The devices, the clock, the OTG cable, and each serial part on the
+        UART its description names. The console is given first, in run.py's
+        build_argv, so these are the machine's second and third UARTs; a port
+        with nothing on it before one that has a part is given `null`."""
         args: list[str] = []
         for spec in self.devices:
             args += ["-device", spec]
@@ -498,7 +547,7 @@ class DescribedBoard(Board):
         if self.gps:
             uarts[self.gps_uart] = self.gps
         if self.modem:
-            uarts[getattr(self, "modem_uart", 1)] = self.modem
+            uarts[self.modem_uart] = self.modem
         for number in range(1, max(uarts, default=0) + 1):
             link = uarts.get(number)
             args += ["-serial", link.qemu_serial if link else "null"]
@@ -514,7 +563,7 @@ class DescribedBoard(Board):
 
 
 def module(desc: Description) -> SimpleNamespace:
-    """What run.py builds a board from: a hand-written board module's names."""
+    """What run.py builds a board from."""
     screen = desc.screen()
     touch = next((p for bus in desc.i2c for p in bus if p.part == "gt911"), None)
     trackball = next((p for p in desc.gpio if p.part == "tdeck-trackball"), None)
@@ -524,11 +573,10 @@ def module(desc: Description) -> SimpleNamespace:
     def attach(server, board, outdir):
         if (max_touch or max_keys) and not (touch or trackball):
             # The Max's parts take input the Max's way (ADRs 0010, 0131).
-            from emu import board as max_board
-            return max_board.attach_input(
+            return board_input.max_way(
                 server, board, outdir,
                 touch_int=max_touch.pins.get("irq") if max_touch else None)
-        return chip.attach_input(
+        return board_input.tdeck_way(
             server, board, outdir,
             touch_int=touch.pins.get("irq") if touch else None,
             backlight_pin=screen.pins.get("backlight") if screen else None,

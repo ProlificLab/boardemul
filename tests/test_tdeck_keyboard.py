@@ -216,7 +216,7 @@ def test_the_board_state_file_is_replaced_whole(tmp_path) -> None:
     renamed into place like latest.png, never written where it is read."""
     import json
 
-    from emu.board_tdeck import write_state
+    from emu.board_input import write_state
 
     path = tmp_path / "frames" / "board.json"
     write_state(path, {"keyboard_backlight": 0.498})

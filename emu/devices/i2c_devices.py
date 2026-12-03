@@ -454,16 +454,3 @@ class ES8311(RegisterFile):
     def __init__(self, address: int = 0x18):
         super().__init__(address, "ES8311", size=0x100,
                          defaults={0xFD: 0x83, 0xFE: 0x11})
-
-
-def tdeck_max_devices(clock=None) -> list[I2CDevice]:
-    return [
-        ES8311(0x18),
-        CST328(0x1A),
-        XL9555(0x20),
-        BHI260AP(0x28, clock=clock),
-        TCA8418(0x34),
-        BQ27220(0x55),
-        DRV2605(0x5A),
-        SY6970(0x6A),
-    ]

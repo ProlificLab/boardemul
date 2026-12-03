@@ -23,7 +23,7 @@ from emu.devices.tdeck_i2c import (  # noqa: E402
     STATUS_READY,
     TDeckKeyboard,
 )
-from emu.board_tdeck import touch_point  # noqa: E402
+from emu.board_input import touch_point  # noqa: E402
 from emu.skin import SKINS, TDECK  # noqa: E402
 
 

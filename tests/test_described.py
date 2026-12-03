@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Prolific Lab
 # SPDX-License-Identifier: Apache-2.0
-"""Board descriptions (ADR 0184): read strictly, and the described T-Deck is
-the hand-written one, part by part."""
+"""Board descriptions (ADR 0184): read strictly, and the two BoardEmul ships
+build what those boards are, part by part (ADR 0193)."""
 
 from pathlib import Path
 
@@ -69,36 +69,51 @@ def _options(spec: str) -> tuple[str, frozenset[str]]:
         ("socket=", "report=", "frames=")))
 
 
-def test_the_described_tdeck_builds_the_hand_written_one(tmp_path):
-    from emu import board_tdeck
+# The chip's devices and windows, the same on every board (ADR 0184,
+# decision 3; ADR 0193).
+CHIP_DEVICES = [
+    ("esp-i2c-master", "base=0x60013000,irq=42,name=i2c0"),
+    ("esp-i2c-master", "base=0x60027000,irq=43,name=i2c1"),
+    ("esp-i2s-master", "base=0x6000f000,name=i2s0,periph=3"),
+    ("esp-i2s-master", "base=0x6002d000,name=i2s1,periph=4"),
+    ("esp-wifi-mac", "base=0x60033000,irq=0"),
+    ("esp-ble-core", "base=0x60031000,irq=8"),
+]
+CHIP_REGIONS = [
+    ("wifi_mac3", "TraceRegion"), ("wifi_mac4", "TraceRegion"), ("bt", "TraceRegion"),
+    ("fe", "PhyGates"), ("nrx", "TraceRegion"), ("bb", "TraceRegion"),
+    ("ledc", "Ledc"), ("lcd_cam", "TraceRegion"), ("uhci", "TraceRegion"),
+    ("pcnt", "TraceRegion"), ("spi0", "TraceRegion"), ("spi3", "TraceRegion"),
+    ("radio_unknown", "PhyGates"), ("sens", "SarAdc"), ("bt_em", "TraceRegion"),
+    ("bt_unknown", "TraceRegion"),
+]
 
-    made = board_tdeck.build(tmp_path / "hand")
-    desc = described.load(TDECK)
-    ours = described.module(desc).build(tmp_path / "described")
-    try:
-        assert sorted(map(_options, ours.devices)) == sorted(map(_options, made.devices))
-        assert {s: type(d) for s, d in ours.spi.devices.items()} == \
-            {s: type(d) for s, d in made.spi.devices.items()}
-        for bus in ("i2c0", "i2c1"):
-            assert {a: type(d) for a, d in getattr(ours, bus).devices.items()} == \
-                {a: type(d) for a, d in getattr(made, bus).devices.items()}
-        assert [(r.name, type(r)) for r in ours.regions] == \
-            [(r.name, type(r)) for r in made.regions]
-        assert ours.qemu_args()[-2:] == made.qemu_args()[-2:]
-        assert ours.not_wired() == []
-    finally:
-        for board in (made, ours):
-            for link in (board.gpio, board.spi, board.i2c0, board.i2c1,
-                         board.reports, board.clock, board.usb_otg):
-                stop = getattr(link, "stop", None) or getattr(link, "close", None)
-                if stop:
-                    try:
-                        stop()
-                    except Exception:
-                        pass
-
-
-TDECK_MAX = TDECK.with_name("tdeck-max.toml")
+# What each shipped board is: its GPIO block's reported pins, SPI2's selects
+# and lines, the part on each select and address, and its serial parts. The
+# T-Deck's pins are the vendor's examples/UnitTest/utilities.h; the Max's are
+# lib/TDeckMaxBoard/src/TDeckMaxBoard.h, the card's select read off the
+# firmware (ADR 0043) and the radio's confirmed by the factory image (ADR 0102).
+SHIPPED = {
+    "tdeck": {
+        "gpio": "base=0x60004000,irq=16,report_pins=0x40000000000",   # backlight, 42
+        "spi": "base=0x60024000,busy1_gpio=13,cs1_gpio=9,cs2_gpio=39,cs_gpio=12,"
+               "dc_gpio=11,irq1_gpio=45,miso=off,miso_mask=6,name=spi2,reset1_gpio=17",
+        "selects": {0: "St7789Panel", 1: "Sx1262", 2: "SdCard"},
+        "i2c0": {0x5D: "GT911", 0x55: "TDeckKeyboard", 0x40: "Es7210"},
+        "serials": [],          # the L76K only with --gps (ADR 0052)
+        "held_high": [],
+    },
+    "tdeck-max": {
+        "gpio": "base=0x60004000,irq=16,report_pins=0x0",
+        "spi": "base=0x60024000,busy1_gpio=6,cs1_gpio=3,cs2_gpio=8,cs_gpio=34,"
+               "dc_gpio=35,irq1_gpio=5,miso=off,miso_mask=6,name=spi2,reset1_gpio=4",
+        "selects": {0: "EPaperPanel", 1: "Sx1262", 2: "SdCard"},
+        "i2c0": {0x18: "ES8311", 0x1A: "CST328", 0x20: "XL9555", 0x28: "BHI260AP",
+                 0x34: "TCA8418", 0x55: "BQ27220", 0x5A: "DRV2605", 0x6A: "SY6970"},
+        "serials": ["modem.sock", "gps.sock"],     # modem on uart1, u-blox on uart2
+        "held_high": [37],                         # the e-paper's BUSY rests high
+    },
+}
 
 
 def _serials(board) -> list[str]:
@@ -107,38 +122,42 @@ def _serials(board) -> list[str]:
             for i, a in enumerate(args) if a == "-serial"]
 
 
-def test_the_described_max_has_the_hand_written_ones_parts(tmp_path, monkeypatch):
-    """Its parts, selects, addresses and UARTs are emu/board.py's; its chip
-    is the T-Deck's, as every described board's (ADR 0184, decision 3)."""
+@pytest.mark.parametrize("name", sorted(SHIPPED))
+def test_a_shipped_board_builds_what_the_board_is(name, tmp_path, monkeypatch):
     # The wiring is compared, not the transport: name the channels by path
     # on every host (ADR 0190).
     from emu import channel
     monkeypatch.setattr(channel, "unix_sockets", lambda: True)
-    from emu import board as max_board
-
-    made = max_board.build(tmp_path / "hand")
-    ours = described.module(described.load(TDECK_MAX)).build(tmp_path / "described")
+    want = SHIPPED[name]
+    board = described.module(described.named(name)).build(tmp_path / name)
     try:
-        spi = dict(map(_options, made.devices))["esp-spi-master"]
-        assert dict(map(_options, ours.devices))["esp-spi-master"] == spi
-        assert {s: type(d) for s, d in ours.spi.devices.items()} == \
-            {s: type(d) for s, d in made.spi.devices.items()}
-        for bus in ("i2c0", "i2c1"):
-            assert {a: type(d) for a, d in getattr(ours, bus).devices.items()} == \
-                {a: type(d) for a, d in getattr(made, bus).devices.items()}
-        assert _serials(ours) == _serials(made) == ["modem.sock", "gps.sock"]
-        assert ours.held_high == [max_board.EPD_BUSY_PIN]
+        expected = [("esp-gpio-block", want["gpio"]), ("esp-spi-master", want["spi"])]
+        expected += CHIP_DEVICES
+        assert sorted(map(_options, board.devices)) == \
+            sorted(_options(f"{kind},{opts}") for kind, opts in expected)
+        assert {s: type(d).__name__ for s, d in board.spi.devices.items()} == want["selects"]
+        assert {a: type(d).__name__ for a, d in board.i2c0.devices.items()} == want["i2c0"]
+        assert board.i2c1.devices == {}
+        assert [(r.name, type(r).__name__) for r in board.regions] == CHIP_REGIONS
+        assert _serials(board) == want["serials"]
+        assert board.held_high == want["held_high"]
+        assert board.not_wired() == []
     finally:
-        for board in (made, ours):
-            for link in (board.gpio, board.spi, board.i2c0, board.i2c1, board.gps,
-                         board.modem, getattr(board, "reports", None), board.clock,
-                         board.usb_otg):
-                stop = getattr(link, "stop", None) or getattr(link, "close", None)
-                if stop:
-                    try:
-                        stop()
-                    except Exception:
-                        pass
+        for link in (board.gpio, board.spi, board.i2c0, board.i2c1, board.gps,
+                     board.modem, getattr(board, "reports", None), board.clock,
+                     board.usb_otg):
+            stop = getattr(link, "stop", None) or getattr(link, "close", None)
+            if stop:
+                try:
+                    stop()
+                except Exception:
+                    pass
+
+
+def test_a_board_is_named_or_described():
+    assert described.named("tdeck").name == "T-Deck (described)"
+    with pytest.raises(DescriptionError, match="tdeck-max, tdeck"):
+        described.named("tdeck-plus")
 
 
 def test_a_board_has_one_satellite_receiver():
