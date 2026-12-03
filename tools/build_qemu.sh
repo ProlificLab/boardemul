@@ -137,7 +137,9 @@ sed -i "/esp_coproc_enable\.c/d" "${SRC}/hw/xtensa/meson.build"
 #   windows-bundle-copies.patch           ADR 0191  build script: copies where
 #                                         Windows refuses a symbolic link
 #   slirp-disable-honoured.patch          ADR 0191  build file: --disable-slirp
-#                                         left CONFIG_SLIRP set (fork only)
+#                                         left CONFIG_SLIRP set; fixed on
+#                                         esp-develop after our tag: drop at
+#                                         the next bump
 # Nine more were carried until Espressif took them into esp-develop-9.2.2-20261109
 # (ADRs 0017, 0022, 0023, 0066, 0083, 0101, 0105, 0122, 0123; dropped by
 # ADR 0138). When one of these lands and the pinned tag moves past it,

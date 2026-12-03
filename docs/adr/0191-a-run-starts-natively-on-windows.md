@@ -37,8 +37,9 @@ mingw64 environment, linked statically, with `--enable-gcrypt --enable-slirp`
      copies where Windows refuses a symbolic link without Developer Mode,
      and `slirp-disable-honoured.patch`, because the fork wraps slirp in a
      `declare_dependency` that is always found and so left `CONFIG_SLIRP`
-     set after `--disable-slirp` (upstream QEMU has no such wrapper; to be
-     offered to Espressif).
+     set after `--disable-slirp` (upstream QEMU has no such wrapper, and
+     Espressif fixed it on esp-develop after our tag: drop it at the next
+     bump).
 2. **The C side compiles for both**: `esp_channel.h` keeps only its TCP
    branch on `_WIN32` (QEMU's wrappers do the rest); Windows has no
    `MSG_DONTWAIT` and no SIGPIPE, so `ESP_MSG_DONTWAIT` is 0 there and
