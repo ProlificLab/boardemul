@@ -3,6 +3,21 @@
 What changed for someone running BoardEmul, newest first. The reasons are in
 `docs/adr/`, numbered as below.
 
+## Unreleased
+
+**For everyone**
+- BoardEmul runs natively on Windows, with no Docker and no WSL, once
+  `tools/build_qemu.sh` has built QEMU in an MSYS2 UCRT64 shell. Typing
+  into a serial port works there too (0191). QEMU runs at full speed and
+  stops with its run, however the run ends (0192).
+
+**For board authors**
+- `tdeck` and `tdeck-max` are board descriptions like any other: the
+  boards BoardEmul ships are built the way yours are. The Max gains the
+  chip's Bluetooth windows, the T-Deck no longer drives GPIO 37, a run's
+  summary lists what the firmware asked for that nobody answered on every
+  board, and `BOARDEMUL_I2C` is gone (0193).
+
 ## 0.3.1 — 2026-11-25
 
 **For firmware developers**

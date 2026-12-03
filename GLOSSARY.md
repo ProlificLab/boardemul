@@ -32,8 +32,8 @@ chip's pins.
 _Avoid_: target, platform, machine
 
 **Board description**:
-What a user writes to define a board: which chip, and which parts are wired
-to which pins.
+What defines a board: which chip, and which parts are wired to which pins.
+Every board has one, those BoardEmul ships included.
 _Avoid_: board profile, board file, board config
 
 **Part**:
