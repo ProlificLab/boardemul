@@ -47,8 +47,12 @@ SHORT_FIELD = (140, 106, 218, 125)
 OK_BUTTON = (141, 207)
 OK_FACE = (117, 190, 167, 225)
 NOTICE = (100, 70, 300, 140)
-# The boot splash is green nearly everywhere; the interface is not.
+# The boot splash is green nearly everywhere; the interface is not. A green
+# fill comes first, before the logo is drawn on it, and a hold on the bare
+# fill is lost: the splash counts only once its black mark is there.
 LOGO_AT = (10, 10)
+LOGO_MARK = (100, 60, 220, 125)
+BLACK = lambda r, g, b: r < 60 and g < 60 and b < 60          # noqa: E731
 
 BLUE = lambda r, g, b: b > 150 and r < 110 and g < 140        # noqa: E731
 WHITE = lambda r, g, b: r > 230 and g > 230 and b > 230       # noqa: E731
@@ -57,7 +61,8 @@ RED = lambda r, g, b: r > 150 and g < 90 and b < 90           # noqa: E731
 
 def is_boot_logo(frame: Path) -> bool:
     r, g, b = pixel(frame, *LOGO_AT)
-    return g > 180 and r < 160 and b < 180
+    return (g > 180 and r < 160 and b < 180
+            and count_pixels(frame, LOGO_MARK, BLACK) > 200)
 
 
 def is_setup_dialog(frame: Path) -> bool:
@@ -147,8 +152,12 @@ def main(argv: list[str] | None = None) -> int:
             if not wait_for(frames, is_boot_logo, timeout=args.timeout * 0.5):
                 raise SystemExit("the boot logo never appeared")
             print("logo is up; holding it to switch Bluetooth on", flush=True)
-            # Well past the eight hundred milliseconds the interface looks for.
-            tap(events, (160, 120), hold=2.5)
+            # Held until the interface takes it and leaves the logo: the eight
+            # hundred milliseconds it looks for are the guest's, and a fixed
+            # hold in wall time was seen to end with the arc half drawn.
+            send(events, {"type": "touch", "x": 160, "y": 120, "down": True})
+            wait_for(frames, lambda f: not is_boot_logo(f), timeout=30)
+            send(events, {"type": "touch", "down": False})
             # It saves the setting and restarts into it; the restart is what
             # writes the filesystem, so this waits for the far side of it.
             time.sleep(60)
