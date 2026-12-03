@@ -194,7 +194,7 @@ def build_argv(qemu: Path, flash: Path, efuse: Path, uart: Path,
                qemu_log: Path, traced: bool, psram_mb: int,
                psram_octal: bool = False, seed: int = RNG_SEED,
                reboot: bool = False, usb: Path | None = None,
-               serial_in: dict[str, Path] | None = None) -> list[str]:
+               serial: "SerialInput | None" = None) -> list[str]:
     debug = ["unimp", "guest_errors"]
     # Escape hatch for one-off investigations (in_asm, exec, int...). Not a
     # supported interface; the supported one is --trace.
@@ -209,15 +209,14 @@ def build_argv(qemu: Path, flash: Path, efuse: Path, uart: Path,
     # The chip's USB serial port, with a host listening on it (ADR 0100). It is
     # silicon, so it is there on every board; what the host hears goes to a file
     # beside the UART's when the run names one.
-    # Each port reads a pipe a person can type into (ADR 0156).
-    serial_in = serial_in or {}
-    usb_in = f",input-path={serial_in['usb']}" if "usb" in serial_in else ""
-    usb_port = (["-chardev", f"file,id=usbjtag,path={usb}{usb_in}",
+    # Each port takes what a person types (ADR 0156); how is SerialInput's.
+    usb_port = (["-chardev", serial.chardev("usb", "usbjtag", usb) if serial
+                 else f"file,id=usbjtag,path={usb}",
                  "-device", "esp-usb-serial-jtag,chardev=usbjtag"]
                 if usb is not None else ["-device", "esp-usb-serial-jtag"])
-    uart_port = (["-chardev", f"file,id=uart0,path={uart},input-path={serial_in['uart']}",
+    uart_port = (["-chardev", serial.chardev("uart", "uart0", uart),
                   "-serial", "chardev:uart0"]
-                 if "uart" in serial_in else ["-serial", f"file:{uart}"])
+                 if serial else ["-serial", f"file:{uart}"])
     return [
         str(qemu),
         "-machine", "esp32s3",
@@ -553,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd = build_argv(qemu, flash, efuse, mirror.local(uart), mirror.local(qlog),
                      args.trace, psram_mb, psram_octal=psram_octal, seed=seed,
                      reboot=args.reboot, usb=mirror.local(usb),
-                     serial_in=serial_input.paths)
+                     serial=serial_input)
 
     if description is not None:
         hw_module = described.module(description)

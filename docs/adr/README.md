@@ -196,5 +196,5 @@ superseded ADR is marked superseded and points forward.
 | [0188](0188-the-library-talks-bluetooth-through-a-central-the-page-runs.md) | The library talks Bluetooth through a central the page runs | Accepted |
 | [0189](0189-an-indirect-jump-finds-its-next-block-without-the-main-loop.md) | An indirect jump finds its next block without the main loop | Rejected |
 | [0190](0190-one-channel-module-on-each-side-of-the-seam.md) | One channel module on each side of the seam, with a TCP adapter | Accepted |
-| [0191](0191-a-run-starts-natively-on-windows.md) | A run starts natively on Windows | Proposed |
+| [0191](0191-a-run-starts-natively-on-windows.md) | A run starts natively on Windows | Accepted |
 | [0192](0192-on-windows-qemu-runs-at-full-speed-and-dies-with-its-run.md) | On Windows, QEMU runs at full speed and dies with its run | Accepted |

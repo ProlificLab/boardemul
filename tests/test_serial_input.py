@@ -18,15 +18,49 @@ from emu.serial_input import SerialInput  # noqa: E402
 from emu.skin import InputWriter  # noqa: E402
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes")
 def test_each_port_reads_its_pipe(tmp_path: Path) -> None:
-    pipes = {"uart": tmp_path / "uart.in", "usb": tmp_path / "usb.in"}
-    argv = build_argv(Path("qemu"), Path("f.bin"), Path("e.bin"), tmp_path / "u.log",
-                      tmp_path / "q.log", False, 8, usb=tmp_path / "usb.log",
-                      serial_in=pipes)
+    serial = SerialInput(tmp_path)
+    try:
+        argv = build_argv(Path("qemu"), Path("f.bin"), Path("e.bin"), tmp_path / "u.log",
+                          tmp_path / "q.log", False, 8, usb=tmp_path / "usb.log",
+                          serial=serial)
+    finally:
+        serial.close()
     joined = " ".join(argv)
-    assert f"file,id=uart0,path={tmp_path / 'u.log'},input-path={pipes['uart']}" in joined
+    assert f"file,id=uart0,path={tmp_path / 'u.log'},input-path=" in joined
     assert argv[argv.index("-serial") + 1] == "chardev:uart0"
-    assert f"file,id=usbjtag,path={tmp_path / 'usb.log'},input-path={pipes['usb']}" in joined
+    assert f"file,id=usbjtag,path={tmp_path / 'usb.log'},input-path=" in joined
+
+
+def test_without_named_pipes_each_port_is_a_socket_that_logs(tmp_path: Path) -> None:
+    """Windows has no named pipes and its QEMU refuses an input-path: the
+    port is a socket chardev, and QEMU still writes the log (ADR 0191)."""
+    import socket
+    import time
+    serial = SerialInput(tmp_path, pipes=False)
+    try:
+        argv = build_argv(Path("qemu"), Path("f.bin"), Path("e.bin"), tmp_path / "u.log",
+                          tmp_path / "q.log", False, 8, usb=tmp_path / "usb.log",
+                          serial=serial)
+        uart = next(a for a in argv if a.startswith("socket,id=uart0,"))
+        assert uart.endswith(f"logfile={tmp_path / 'u.log'}")
+        assert any(a.startswith("socket,id=usbjtag,") for a in argv)
+        port = int(dict(kv.split("=", 1) for kv in uart.split(",")[2:])["port"])
+        assert serial.write("uart", "early") == 0          # QEMU not there yet
+        qemu = socket.create_connection(("127.0.0.1", port), timeout=5)
+        deadline = time.monotonic() + 5
+        while serial.write("uart", "x") == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        qemu.sendall(b"what the guest prints is drained\n" * 1000)
+        assert serial.write("uart", "help\n") == 5
+        got = b""
+        while not got.endswith(b"help\n") and time.monotonic() < deadline:
+            got += qemu.recv(64)
+        assert got == b"xhelp\n"          # the byte that found it connected
+        qemu.close()
+    finally:
+        serial.close()
 
 
 def test_without_pipes_the_ports_only_write(tmp_path: Path) -> None:

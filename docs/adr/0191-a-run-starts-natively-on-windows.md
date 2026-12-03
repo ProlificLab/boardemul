@@ -1,6 +1,7 @@
 # ADR 0191 — A run starts natively on Windows
 
-**Status:** Proposed — 2026-12-02. Follows ADR 0190; amends ADR 0140.
+**Status:** Accepted — 2026-12-03 (proposed 2026-12-02). Follows ADR 0190;
+amends ADR 0140. ADR 0192 adds what a Windows run needs to be fast.
 
 ## Context
 
@@ -49,9 +50,12 @@ mingw64 environment, linked statically, with `--enable-gcrypt --enable-slirp`
 3. **On the Python side a host runs natively when it has a QEMU for it**,
    not when it has `AF_UNIX`: `runs_natively()` asks for the binary,
    `find_qemu` knows `.exe`, and channels are TCP there (ADR 0190).
-4. **What Windows has no equivalent for is said, not faked**: typing into a
-   serial port goes through a FIFO (ADR 0156), and Windows has none; until it
-   has its own path, the page says so for a native Windows run.
+4. **Typing into a serial port has a second adapter**: it goes through a
+   FIFO read as the file chardev's `input-path` (ADR 0156), and Windows has
+   neither FIFOs nor, in QEMU, an `input-path` (`chardev/char-file.c`
+   refuses it). There each port is a `socket` chardev on a loopback channel
+   instead, with `logfile=` writing the same log; `SerialInput` picks the
+   adapter and hands QEMU's arguments the chardev, so nothing else knows.
 5. **The container stays** for hosts that want it, and is the fallback where
    no Windows QEMU is built.
 
@@ -59,7 +63,9 @@ mingw64 environment, linked statically, with `--enable-gcrypt --enable-slirp`
 
 **Good**
 
-- A Windows user runs BoardEmul with no Docker and no WSL.
+- A Windows user runs BoardEmul with no Docker and no WSL. Verified
+  2026-12-03 on Windows 11: the T-Deck slow test (both vendor builds) and
+  the serial probe's typing tests pass natively, channels on TCP.
 
 **Costs, accepted**
 
