@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from emu import device as device_folder  # noqa: E402
 from emu import home  # noqa: E402
 from emu.run_folder import RunFolder  # noqa: E402
+from emu import windows_host  # noqa: E402
 from tools import mkflash  # noqa: E402
 from tools.fetch_firmware import companion_overlays as firmware_companions  # noqa: E402
 from emu import board  # noqa: E402
@@ -266,6 +267,8 @@ def run_qemu(argv: list[str], uart: Path, stderr_log: Path, timeout: float,
     errfile = open(stderr_log, "wb")
     previous = signal.signal(signal.SIGTERM, _take_the_guest_with_us)
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=errfile)
+    # Full speed, and gone with this process however it ends (ADR 0192).
+    windows_host.adopt(proc)
 
     last_size, last_bus = 0, 0
     last_change = time.monotonic()
@@ -435,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tag", default=None,
                     help="name for this run's logs (default: firmware stem)")
     args = ap.parse_args(argv)
+    # The board models answer QEMU on every register access: not background
+    # work, whatever Windows makes of a process with no window (ADR 0192).
+    windows_host.full_speed()
     # Instructions count the guest's time unless the host's clock is asked
     # for (ADR 0178).
     if args.icount and args.host_clock:
