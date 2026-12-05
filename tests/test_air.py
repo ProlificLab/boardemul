@@ -18,7 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from emu.devices import lora  # noqa: E402
-from emu.devices.air import AirMedium, air_host, read_entry  # noqa: E402
+from emu.devices.air import AirMedium, air_host, read_entry, use_air_host  # noqa: E402
 from emu.devices.sx1262 import (  # noqa: E402
     IRQ_CAD_DETECTED, IRQ_CAD_DONE, IRQ_RX_DONE, IRQ_TX_DONE, MODE_FS,
     MODE_STANDBY_RC, Sx1262,
@@ -98,11 +98,13 @@ def test_a_board_on_loopback_writes_only_its_port(tmp_path: Path) -> None:
 def test_a_board_elsewhere_says_where(tmp_path: Path, monkeypatch) -> None:
     """In a container on a Docker network a board is reached at its
     container's address, and its file says so (ADR 0145)."""
-    monkeypatch.setenv("BOARDEMUL_AIR_HOST", "127.0.0.2")
     if not _can_bind("127.0.0.2"):
         pytest.skip("this host cannot bind 127.0.0.2")
-    elsewhere = AirMedium(tmp_path, "elsewhere", timed=True)
-    monkeypatch.delenv("BOARDEMUL_AIR_HOST")
+    use_air_host("127.0.0.2")
+    try:
+        elsewhere = AirMedium(tmp_path, "elsewhere", timed=True)
+    finally:
+        use_air_host(None)
     here = AirMedium(tmp_path, "here")
     try:
         assert (tmp_path / "elsewhere.air").read_text() == \
@@ -119,11 +121,13 @@ def test_a_board_elsewhere_says_where(tmp_path: Path, monkeypatch) -> None:
         here.close()
 
 
-def test_auto_is_the_address_the_hosts_name_resolves_to(monkeypatch) -> None:
+def test_auto_is_the_address_the_hosts_name_resolves_to() -> None:
     import socket
-    monkeypatch.setenv("BOARDEMUL_AIR_HOST", "auto")
-    assert air_host() == socket.gethostbyname(socket.gethostname())
-    monkeypatch.delenv("BOARDEMUL_AIR_HOST")
+    use_air_host("auto")
+    try:
+        assert air_host() == socket.gethostbyname(socket.gethostname())
+    finally:
+        use_air_host(None)
     assert air_host() == "127.0.0.1"
 
 

@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from emu import device as device_folder  # noqa: E402
+from emu import placement  # noqa: E402
 from emu import run  # noqa: E402
 
 
@@ -48,7 +49,7 @@ def fake_build(tmp_path, monkeypatch):
 def test_the_launch_command_is_the_emulators_own_flags(tmp_path):
     root = tmp_path / "devices" / "pocket"
     outdir = tmp_path / "logs" / "pocket" / "1"
-    cmd = device_folder.launch_command(root, outdir)
+    cmd = placement.Native().run_command(root, outdir)
     joined = " ".join(cmd)
     assert "--device" in cmd and str(root) in cmd
     assert "--bus" in joined and "--outdir" in joined and str(outdir) in joined
@@ -64,7 +65,7 @@ def test_where_the_emulator_cannot_run_the_run_moves_into_the_container(
     monkeypatch.setenv("BOARDEMUL_IMAGE", "deck-image:7")
     root = tmp_path / "devices" / "my pocket"
     outdir = tmp_path / "logs" / "my pocket" / "3"
-    cmd = device_folder.container_command(root, outdir, ("--wifi-ap", "deck"))
+    cmd = placement.Container().run_command(root, outdir, ("--wifi-ap", "deck"))
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert cmd[cmd.index("--name") + 1] == "boardemul-my-pocket-3"
     assert cmd[cmd.index("--stop-signal") + 1] == "SIGINT"
@@ -79,24 +80,30 @@ def test_where_the_emulator_cannot_run_the_run_moves_into_the_container(
     assert tail[-2:] == ["--wifi-ap", "deck"]
 
 
-def test_a_container_run_on_an_air_meets_the_others_on_a_network(tmp_path):
-    """ADR 0145: the airs' volume, the network, the board's address there,
-    and each named air placed under the volume."""
+def test_a_container_run_on_an_air_meets_the_others_on_a_network(tmp_path,
+                                                               monkeypatch):
+    """ADR 0145: the airs' volume, the network (made first), the board told
+    its address there (ADR 0194), and each named air placed under the volume."""
+    made = []
+    monkeypatch.setattr(placement.Container, "_air_network",
+                        staticmethod(lambda: made.append(1)))
     root = tmp_path / "devices" / "node"
     outdir = tmp_path / "logs" / "node" / "1"
-    cmd = device_folder.container_command(
+    cmd = placement.Container().run_command(
         root, outdir, ("--air", "mesh", "--ble-air", "talk", "--at", "5,0"))
-    assert f"{device_folder.AIR_VOLUME}:/air" in cmd
-    assert cmd[cmd.index("--network") + 1] == device_folder.AIR_NETWORK
-    assert "BOARDEMUL_AIR_HOST=auto" in cmd
+    assert made == [1]
+    assert f"{placement.AIR_VOLUME}:/air" in cmd
+    assert cmd[cmd.index("--network") + 1] == placement.AIR_NETWORK
+    assert cmd[cmd.index("--air-host") + 1] == "auto"
     assert cmd[-6:] == ["--air", "/air/lora/mesh", "--ble-air", "/air/ble/talk",
                         "--at", "5,0"]
 
 
 def test_a_container_run_off_the_air_is_started_as_before(tmp_path):
-    cmd = device_folder.container_command(tmp_path / "d", tmp_path / "o",
-                                          ("--reboot",))
-    assert "--network" not in cmd and "BOARDEMUL_AIR_HOST=auto" not in cmd
+    cmd = placement.Container().run_command(tmp_path / "d", tmp_path / "o",
+                                            ("--reboot",))
+    assert "--network" not in cmd and "--air-host" not in cmd
+    assert not any(a.startswith("BOARDEMUL_") for a in cmd)
 
 
 def test_a_run_on_this_host_keeps_its_airs_in_the_temporary_folder(tmp_path):
@@ -104,13 +111,13 @@ def test_a_run_on_this_host_keeps_its_airs_in_the_temporary_folder(tmp_path):
     (ADR 0145, amended): two homes do not share an air of the same name."""
     import tempfile
     root = tmp_path / "devices" / "node"
-    cmd = device_folder.launch_command(root, tmp_path / "o", ("--air", "mesh"))
-    base = device_folder.local_air_base(root)
+    cmd = placement.Native().run_command(root, tmp_path / "o", ("--air", "mesh"))
+    base = placement.local_air_base(root)
     assert cmd[-2:] == ["--air", f"{base}/lora/mesh"]
     assert base.startswith((Path(tempfile.gettempdir()) / "boardemul-air").as_posix())
-    other = device_folder.local_air_base(tmp_path / "elsewhere" / "node")
+    other = placement.local_air_base(tmp_path / "elsewhere" / "node")
     assert other != base
-    assert device_folder.local_air_base(tmp_path / "devices" / "twin") == base
+    assert placement.local_air_base(tmp_path / "devices" / "twin") == base
 
 
 def test_a_run_is_told_the_devices_settings_then_its_own(tmp_path, firmware,
@@ -144,23 +151,36 @@ def test_a_device_keeps_only_settings_from_the_list(tmp_path, firmware,
 
 def test_the_host_decides_where_a_run_starts(monkeypatch):
     monkeypatch.setenv("BOARDEMUL_RUN_IN", "container")
-    assert not device_folder.runs_natively()
+    assert isinstance(placement.here(), placement.Container)
     monkeypatch.setenv("BOARDEMUL_RUN_IN", "native")
-    assert device_folder.runs_natively()
+    assert isinstance(placement.here(), placement.Native)
     monkeypatch.delenv("BOARDEMUL_RUN_IN")
     import socket
     from emu import run
     if hasattr(socket, "AF_UNIX"):
-        assert device_folder.runs_natively()
+        assert placement.runs_natively()
     else:
         # Windows: natively once it has a QEMU of its own (ADR 0191).
         monkeypatch.setattr(run, "find_qemu", lambda: Path("qemu-system-xtensa.exe"))
-        assert device_folder.runs_natively()
+        assert placement.runs_natively()
 
         def none():
             raise FileNotFoundError("no qemu")
         monkeypatch.setattr(run, "find_qemu", none)
-        assert not device_folder.runs_natively()
+        assert not placement.runs_natively()
+
+
+def test_a_placement_says_where_runs_start(monkeypatch):
+    """In words, for the page, the doctor and the logs zip (ADR 0194);
+    the user's BOARDEMUL_IMAGE wins over the launcher's choice."""
+    monkeypatch.delenv("BOARDEMUL_IMAGE", raising=False)
+    monkeypatch.setattr(placement, "_preferred_image", None)
+    assert placement.Native().where == "on this host"
+    assert placement.Container().where == f"in the container {placement.DEFAULT_IMAGE}"
+    placement.prefer_image("boardemul-runtime")
+    assert placement.Container().image == "boardemul-runtime"
+    monkeypatch.setenv("BOARDEMUL_IMAGE", "mine:1")
+    assert placement.Container().image == "mine:1"
 
 
 def test_a_container_run_without_docker_says_so(tmp_path, firmware, fake_build,

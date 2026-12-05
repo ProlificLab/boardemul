@@ -48,16 +48,29 @@ TIMED = "timed"
 HOST_WORD = "host="
 
 
-def air_host() -> str:
-    """The address this board is reached at on the air (ADR 0145):
-    BOARDEMUL_AIR_HOST, where "auto" is the address the machine's own name
-    resolves to (a container's, on its network), and unset is loopback."""
-    wanted = os.environ.get("BOARDEMUL_AIR_HOST", "").strip()
+# The address this process is reached at on its airs, once told.
+_host = HOST
+
+
+def use_air_host(wanted: str | None) -> None:
+    """Where this process is reached on the air (ADRs 0145, 0194): an
+    address, "auto" for the one the machine's own name resolves to (a
+    container's, on its network), or None for loopback. Resolved here,
+    once, so every part of a board advertises the same address."""
+    global _host
+    wanted = (wanted or "").strip()
     if not wanted:
-        return HOST
-    if wanted == "auto":
-        return socket.gethostbyname(socket.gethostname())
-    return wanted
+        _host = HOST
+    elif wanted == "auto":
+        _host = socket.gethostbyname(socket.gethostname())
+    else:
+        _host = wanted
+
+
+def air_host() -> str:
+    """The address this board is reached at on the air: loopback unless
+    `use_air_host` said otherwise."""
+    return _host
 
 
 def read_entry(text: str) -> tuple[tuple[str, int], bool]:

@@ -84,8 +84,8 @@ def sources_digest() -> str:
 
 
 def check_where(image: str) -> list[Finding]:
-    from emu import device as device_folder
-    if device_folder.runs_natively():
+    from emu import placement
+    if isinstance(placement.here(), placement.Native):
         return [Finding(OK, "Runs start", "on this host (ADR 0140)")]
     found = [Finding(OK, "Runs start", "in the build container (ADR 0140)")]
     if not shutil.which("docker"):
@@ -176,8 +176,8 @@ def check_probes() -> list[Finding]:
 
 
 def diagnose() -> list[Finding]:
-    from emu import device as device_folder
-    image = os.environ.get("BOARDEMUL_IMAGE") or device_folder.DEFAULT_IMAGE
+    from emu import placement
+    image = placement.Container().image
     found = [check_python()]
     if found[0].level == ERROR:
         return found

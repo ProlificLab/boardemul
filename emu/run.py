@@ -33,7 +33,7 @@ from emu import described  # noqa: E402
 
 # The boards written by hand; any other is a description (ADR 0184).
 from emu.devices import lora  # noqa: E402
-from emu.devices.air import HOST as AIR_LOOPBACK, air_host  # noqa: E402
+from emu.devices.air import HOST as AIR_LOOPBACK, air_host, use_air_host  # noqa: E402
 from emu.serial_input import SerialBridge, SerialInput  # noqa: E402
 from emu.bus import BusServer, IrqChannel  # noqa: E402
 
@@ -413,6 +413,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--audio", action="store_true",
                     help="write what the speaker plays to WAV files in the "
                          "run's audio/ directory, one per stream (ADR 0146)")
+    ap.add_argument("--listen-on", default="127.0.0.1", metavar="ADDRESS",
+                    help="where --serial-tcp and --wifi-forward listen: the "
+                         "host's loopback unless told; the build container "
+                         "says 0.0.0.0, its ports being published on the "
+                         "host's loopback only (ADR 0194)")
+    ap.add_argument("--air-host", default=None, metavar="ADDRESS|auto",
+                    help="the address other boards on an air reach this one "
+                         "at, auto for the one this machine's name resolves "
+                         "to; loopback unless told (ADRs 0145, 0194)")
     ap.add_argument("--serial-tcp", default=None, metavar="PORT[:uart|usb|otg]",
                     help="put a serial port on this TCP port of the host's "
                          "loopback, the USB Serial/JTAG port unless one is "
@@ -540,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
         which = which or "usb"
         if which not in ("uart", "usb", "otg") or not tcp_port.isdigit():
             raise SystemExit("--serial-tcp is PORT, PORT:uart, PORT:usb or PORT:otg")
-        bind = "0.0.0.0" if os.environ.get("BOARDEMUL_BIND_ALL") else "127.0.0.1"
+        bind = args.listen_on
         # The OTG port's log is the board's, written as the host reads it
         # (ADR 0166); where it grows is known once the board is built.
         logs = {"uart": mirror.local(uart), "usb": mirror.local(usb),
@@ -650,8 +659,7 @@ def main(argv: list[str] | None = None) -> int:
                         bool(args.wifi_uplink), tuple(forwards),
                         # Loopback, unless in the build container, whose
                         # ports are published on the host's loopback only.
-                        "0.0.0.0" if os.environ.get("BOARDEMUL_BIND_ALL")
-                        else "127.0.0.1")
+                        args.listen_on)
     elif args.wifi_wpa2:
         raise SystemExit("--wifi-wpa2 says how the access point is secured; "
                          "--wifi-ap says there is one")
@@ -693,8 +701,8 @@ def main(argv: list[str] | None = None) -> int:
         # said so (ADR 0052).
         if args.air or args.ble_air:
             # Resolved once, so every part of this board advertises the same
-            # address (ADR 0145).
-            os.environ["BOARDEMUL_AIR_HOST"] = air_host()
+            # address (ADRs 0145, 0194).
+            use_air_host(args.air_host)
             if air_host() != AIR_LOOPBACK:
                 print(f"air-host: {air_host()}")
         if args.ble_air:

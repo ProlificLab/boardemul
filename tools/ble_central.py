@@ -36,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emu.devices.air import AirMedium  # noqa: E402
+from emu.devices.air import AirMedium, use_air_host  # noqa: E402
 from tools import ble_crypto  # noqa: E402
 
 PDU_CONNECT_IND = 0x05
@@ -672,7 +672,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="pair with this passkey first (the node's PIN), and encrypt")
     ap.add_argument("--attempts", type=int, default=3,
                     help="connections to try if the link is lost (default 3)")
+    ap.add_argument("--air-host", default=None, metavar="ADDRESS|auto",
+                    help="the address the boards reach this central at; "
+                         "loopback unless told (ADR 0194)")
     args = ap.parse_args(argv)
+    use_air_host(args.air_host)
     if args.command == "ops":
         import json
         try:

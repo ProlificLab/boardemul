@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from boardemul import launcher as boardemul  # noqa: E402
-from emu import device as device_folder  # noqa: E402
+from emu import placement  # noqa: E402
 from emu import web  # noqa: E402
 from tools import doctor, fetch_firmware  # noqa: E402
 
@@ -28,9 +28,9 @@ def world(monkeypatch):
     state = {"image_built": False, "stale": False, "fetched": [], "served": [],
              "built": 0, "why": []}
     # Recorded first, so whatever the launcher sets is undone afterwards.
-    monkeypatch.setenv("BOARDEMUL_IMAGE", "")
-    monkeypatch.delenv("BOARDEMUL_IMAGE")
-    monkeypatch.setattr(device_folder, "runs_natively", lambda: False)
+    monkeypatch.delenv("BOARDEMUL_IMAGE", raising=False)
+    monkeypatch.setattr(placement, "_preferred_image", None)
+    monkeypatch.setattr(placement, "runs_natively", lambda: False)
 
     def diagnose():
         found = [doctor.Finding(doctor.OK, "Python", "3.12")]
@@ -62,12 +62,11 @@ def world(monkeypatch):
 
 
 def test_a_new_machine_gets_the_image_the_firmware_and_the_page(world, monkeypatch):
-    import os
     assert boardemul.main(["--no-open"]) == 0
     assert world["built"] == 1
     assert world["fetched"] == [["--only", "mesh"]]
     assert world["served"] == [["--port", "8420", "--no-open"]]
-    assert os.environ["BOARDEMUL_IMAGE"] == "boardemul-runtime"
+    assert placement.Container().image == "boardemul-runtime"
 
 
 def test_a_second_start_only_serves(world):
@@ -95,7 +94,7 @@ def _docker_answering(monkeypatch, config: str):
     """Docker on PATH, its daemon up, and `image inspect` printing CONFIG."""
     import shutil
     import subprocess
-    monkeypatch.setattr(device_folder, "runs_natively", lambda: False)
+    monkeypatch.setattr(placement, "runs_natively", lambda: False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
 
     def run(cmd, timeout=20):
@@ -153,5 +152,4 @@ def test_an_installed_copy_pulls_its_image_instead_of_building(world, monkeypatc
     monkeypatch.setattr(boardemul, "pull_runtime_image", pull)
     assert boardemul.main(["--no-open"]) == 0
     assert pulled == [1] and world["built"] == 0
-    import os
-    assert os.environ["BOARDEMUL_IMAGE"] == published
+    assert placement.Container().image == published

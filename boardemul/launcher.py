@@ -19,7 +19,6 @@ and tools/fetch_firmware.py, which this calls too.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -69,15 +68,16 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Python {sys.version.split()[0]} is too old: install Python 3.12")
         return 1
 
-    from emu import device as device_folder
+    from emu import placement
     from tools import doctor, fetch_firmware
 
     # Runs go into the runtime image unless the host runs them natively with
-    # a QEMU of its own (ADR 0159).
-    native = device_folder.runs_natively()
-    if not native and not os.environ.get("BOARDEMUL_IMAGE"):
-        os.environ["BOARDEMUL_IMAGE"] = RUNTIME_IMAGE
-    image = os.environ.get("BOARDEMUL_IMAGE", device_folder.DEFAULT_IMAGE)
+    # a QEMU of its own (ADR 0159); BOARDEMUL_IMAGE still names another
+    # (ADR 0194).
+    placement.prefer_image(RUNTIME_IMAGE)
+    where = placement.here()
+    native = isinstance(where, placement.Native)
+    image = placement.Container().image
 
     findings = doctor.diagnose()
     blocking = [f for f in findings if f.level == doctor.ERROR]
@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             say(f"{f.what}: {f.detail}" + (f" -- fix: {f.fix}" if f.fix else ""))
         return 1
 
-    say(f"ready; runs start {'on this host' if native else 'in ' + image}")
+    say(f"ready; runs start {where.where}")
     from emu import web
     return web.main(["--port", str(args.port)] + (["--no-open"] if args.no_open else []))
 

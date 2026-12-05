@@ -149,8 +149,9 @@ def test_a_serial_tcp_setting_is_a_port_and_a_port_name():
 
 
 def test_a_container_run_publishes_the_port_on_loopback(tmp_path):
-    from emu import device as device_folder
-    cmd = device_folder.container_command(tmp_path / "d", tmp_path / "o",
-                                          ("--serial-tcp", "4403"))
+    from emu import placement
+    cmd = placement.Container().run_command(tmp_path / "d", tmp_path / "o",
+                                            ("--serial-tcp", "4403"))
     assert cmd[cmd.index("-p") + 1] == "127.0.0.1:4403:4403"
-    assert "BOARDEMUL_BIND_ALL=1" in cmd
+    # Inside, it listens on every address, so the published port reaches it.
+    assert cmd[cmd.index("--listen-on") + 1] == "0.0.0.0"

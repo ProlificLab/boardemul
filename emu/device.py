@@ -86,10 +86,6 @@ PUBLISHED = {"--serial-tcp": lambda v: v.partition(":")[0],
 # The named airs, and the band each lives under.
 NAMED_AIRS = {"--air": "lora", "--ble-air": "ble"}
 AIR_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
-# Where runs in the build container keep their airs, and the network they
-# meet on (ADR 0145).
-AIR_VOLUME = AIR_NETWORK = "boardemul-air"
-AIR_MOUNT = "/air"
 
 
 def check_settings(args) -> tuple[str, ...]:
@@ -664,91 +660,6 @@ WINDOW_RUN_TIMEOUT = 24 * 60 * 60
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# The build container a run moves into where it cannot run natively, and the
-# image it is made from (.devcontainer/Dockerfile) unless told otherwise.
-DEFAULT_IMAGE = "boardemul-build:latest"
-
-
-def _run_flags(device: str, outdir: str, tag: str) -> list[str]:
-    return ["--device", device, "--bus", "--outdir", outdir, "--tag", tag,
-            "--timeout", str(WINDOW_RUN_TIMEOUT), "--stall", str(WINDOW_RUN_TIMEOUT)]
-
-
-def launch_command(root: Path, outdir: Path, extra: tuple[str, ...] = (),
-                   python: str = sys.executable) -> list[str]:
-    """The command that starts a device as a run, for a caller that owns the
-    child: the emulator's own flags, nothing clever (ADR 0134)."""
-    return ([python, str(REPO_ROOT / "emu" / "run.py")]
-            + _run_flags(str(root), str(outdir), root.name)
-            + list(place_airs(tuple(extra), local_air_base(root))))
-
-
-def local_air_base(root: Path) -> str:
-    """Where a run on this host keeps its named airs: in the machine's
-    temporary folder, one per folder of devices (ADR 0145, amended). An air
-    is a file per board saying its port, nothing to keep; beside the device
-    folders it was on whatever disk they are on, and over a shared folder
-    (the build container's /work) every look at it held the guest."""
-    import hashlib
-    import tempfile
-    home = Path(root).resolve().parent
-    tag = hashlib.sha256(home.as_posix().encode()).hexdigest()[:12]
-    return (Path(tempfile.gettempdir()) / "boardemul-air" / tag).as_posix()
-
-
-def runs_natively() -> bool:
-    """Whether a run can start on this host as it is (ADR 0140, 0191).
-
-    A POSIX host does. A Windows host does once it has a QEMU built for
-    Windows: its channels are then loopback TCP (ADR 0190); until then its
-    runs go into the build container. BOARDEMUL_RUN_IN=native|container
-    overrides."""
-    forced = os.environ.get("BOARDEMUL_RUN_IN", "").lower()
-    if forced in ("native", "container"):
-        return forced == "native"
-    if hasattr(socket, "AF_UNIX"):
-        return True
-    from emu.run import find_qemu
-    try:
-        find_qemu()
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def container_name(root: Path, outdir: Path) -> str:
-    """A name Docker accepts, unique to this device and run."""
-    name = re.sub(r"[^A-Za-z0-9_.-]", "-", f"boardemul-{root.name}-{outdir.name}")
-    return name.strip("-.") or "boardemul-run"
-
-
-def container_command(root: Path, outdir: Path, extra: tuple[str, ...] = (),
-                      name: str | None = None) -> list[str]:
-    """The same run inside the build container (ADR 0140): the repository,
-    the device folder and the run's output each mounted where the command
-    names them, so no host path has to be translated."""
-    def mount(host: Path, inside: str) -> list[str]:
-        return ["-v", f"{Path(host).resolve().as_posix()}:{inside}"]
-    image = os.environ.get("BOARDEMUL_IMAGE") or DEFAULT_IMAGE
-    # On an air, the airs' volume and the network the boards meet on, each
-    # board reached at its container's address there (ADR 0145).
-    air = (["-v", f"{AIR_VOLUME}:{AIR_MOUNT}", "--network", AIR_NETWORK,
-            "-e", "BOARDEMUL_AIR_HOST=auto"] if uses_air(extra) else [])
-    # A serial port on TCP (ADR 0158) and ports forwarded over WiFi (ADR 0164),
-    # published on the host's loopback only.
-    published = [PUBLISHED[flag](extra[i + 1])
-                 for i, flag in enumerate(extra[:-1]) if flag in PUBLISHED]
-    for port in published:
-        air += ["-p", f"127.0.0.1:{port}:{port}"]
-    if published:
-        air += ["-e", "BOARDEMUL_BIND_ALL=1"]
-    return (["docker", "run", "--rm", "--name", name or container_name(root, outdir),
-             "--stop-signal", "SIGINT"]
-            + mount(REPO_ROOT, "/work") + mount(root, "/device") + mount(outdir, "/out")
-            + air + ["-w", "/work", image, "python3", "emu/run.py"]
-            + _run_flags("/device", "/out", root.name)
-            + list(place_airs(tuple(extra), AIR_MOUNT)))
-
 
 def ble_air(settings: tuple[str, ...]) -> str | None:
     """The Bluetooth air a run with these settings is on, by name."""
@@ -756,33 +667,6 @@ def ble_air(settings: tuple[str, ...]) -> str | None:
         if flag == "--ble-air":
             return settings[i + 1]
     return None
-
-
-def central_command(root: Path, air: str, ops_json: str) -> list[str]:
-    """A Bluetooth central on the device's air, where its run is (ADR 0188):
-    this host's Python beside the device folders, or the build container on
-    the airs' volume and network, as container_command places a run."""
-    if runs_natively():
-        return [sys.executable, str(REPO_ROOT / "tools" / "ble_central.py"),
-                f"{local_air_base(root)}/{NAMED_AIRS['--ble-air']}/{air}",
-                "ops", "--ops", ops_json]
-    image = os.environ.get("BOARDEMUL_IMAGE") or DEFAULT_IMAGE
-    return (["docker", "run", "--rm", "-v", f"{AIR_VOLUME}:{AIR_MOUNT}",
-             "--network", AIR_NETWORK, "-e", "BOARDEMUL_AIR_HOST=auto",
-             "-v", f"{REPO_ROOT.resolve().as_posix()}:/work", "-w", "/work",
-             image, "python3", "tools/ble_central.py",
-             f"{AIR_MOUNT}/{NAMED_AIRS['--ble-air']}/{air}", "ops", "--ops", ops_json])
-
-
-def ensure_air_network() -> None:
-    """The Docker network boards on an air meet on, made the first time it is
-    needed (ADR 0145)."""
-    import subprocess
-    found = subprocess.run(["docker", "network", "inspect", AIR_NETWORK],
-                           capture_output=True)
-    if found.returncode != 0:
-        subprocess.run(["docker", "network", "create", AIR_NETWORK],
-                       capture_output=True, check=True)
 
 
 class RunHandle:
@@ -804,26 +688,16 @@ class RunHandle:
         self.run = RunFolder.next_for(device.name, logs)
         self.outdir = self.run.path
         self.proc: "object | None" = None
-        # Set when the run is in the build container, to stop it by name.
-        self.container: str | None = None
+        # Where it starts, and so how it is stopped (ADR 0194).
+        from emu import placement
+        self.placement = placement.here()
 
     def command(self) -> list[str]:
-        """The command that runs this device, on this host or in the build
-        container, whichever this host does (ADR 0140): the device's own
-        settings, then this run's (ADR 0145)."""
-        import subprocess
+        """The command that runs this device where this host starts runs
+        (ADRs 0140, 0194): the device's own settings, then this run's
+        (ADR 0145)."""
         settings = tuple(self.device.settings) + tuple(self.extra)
-        if runs_natively():
-            return launch_command(self.device.root, self.outdir, settings)
-        self.container = container_name(self.device.root, self.outdir)
-        if uses_air(settings):
-            try:
-                ensure_air_network()
-            except (OSError, subprocess.CalledProcessError) as exc:
-                raise RuntimeError(f"could not make the Docker network "
-                                   f"{AIR_NETWORK}: {exc}") from None
-        return container_command(self.device.root, self.outdir, settings,
-                                 self.container)
+        return self.placement.run_command(self.device.root, self.outdir, settings)
 
     def start(self) -> None:
         import subprocess
@@ -841,7 +715,8 @@ class RunHandle:
                                          creationflags=flags)
         except FileNotFoundError:
             console.close()
-            if self.container is None:
+            from emu.placement import Native
+            if isinstance(self.placement, Native):
                 raise
             raise RuntimeError(
                 "this host starts runs in the build container (ADR 0140), and "
@@ -864,18 +739,10 @@ class RunHandle:
                 and self.proc.poll() is None)
 
     def stop(self) -> None:
-        import signal
         import subprocess
         if not isinstance(self.proc, subprocess.Popen) or self.proc.poll() is not None:
             return
-        if self.container is not None:
-            # The same interrupt a native stop sends, delivered inside.
-            subprocess.run(["docker", "stop", "--signal", "SIGINT", "--time", "30",
-                            self.container], capture_output=True, timeout=60)
-        elif sys.platform == "win32":
-            self.proc.send_signal(signal.CTRL_BREAK_EVENT)
-        else:
-            self.proc.send_signal(signal.SIGINT)
+        self.placement.stop(self.proc, self.device.root, self.outdir)
         try:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:

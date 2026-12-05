@@ -80,15 +80,16 @@ def test_a_wrong_operation_is_refused_before_connecting(ops, says):
 
 def test_the_central_goes_where_the_run_is(tmp_path, monkeypatch):
     root = tmp_path / "devices" / "node"
-    monkeypatch.setattr(device_folder, "runs_natively", lambda: True)
-    native = device_folder.central_command(root, "node-ble", "[]")
-    assert native[-4:] == [f"{device_folder.local_air_base(root)}/ble/node-ble", "ops",
+    from emu import placement
+    native = placement.Native().central_command(root, "node-ble", "[]")
+    assert native[-4:] == [f"{placement.local_air_base(root)}/ble/node-ble", "ops",
                            "--ops", "[]"]
-    monkeypatch.setattr(device_folder, "runs_natively", lambda: False)
-    boxed = device_folder.central_command(root, "node-ble", "[]")
+    monkeypatch.setattr(placement.Container, "_air_network", staticmethod(lambda: None))
+    boxed = placement.Container().central_command(root, "node-ble", "[]")
     assert boxed[:2] == ["docker", "run"]
-    assert f"{device_folder.AIR_VOLUME}:{device_folder.AIR_MOUNT}" in boxed
-    assert boxed[-4:] == ["/air/ble/node-ble", "ops", "--ops", "[]"]
+    assert f"{placement.AIR_VOLUME}:{placement.AIR_MOUNT}" in boxed
+    assert boxed[-6:] == ["/air/ble/node-ble", "ops", "--ops", "[]",
+                          "--air-host", "auto"]
     assert device_folder.ble_air(("--reboot", "--ble-air", "x")) == "x"
     assert device_folder.ble_air(("--reboot",)) is None
 
@@ -104,7 +105,7 @@ def test_the_page_runs_the_central_for_a_device_on_a_bluetooth_air(server, monke
             {"ok": True, "results": [{"op": "services", "services": []}]}) + "\n", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(device_folder, "runs_natively", lambda: True)
+    monkeypatch.setenv("BOARDEMUL_RUN_IN", "native")
 
     status, body, _h = call(client, "POST", "/api/runs/pocket/ble", {"ops": [{"op": "services"}]})
     assert status == 404                                    # not running

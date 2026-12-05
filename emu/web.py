@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import socket
 import sys
@@ -254,9 +253,8 @@ def run_logs_zip(device, outdir: Path) -> bytes:
     import zipfile
     from emu.version import VERSION
     from tools import doctor
-    where = ("on this host" if device_folder.runs_natively()
-             else "in the container " + (os.environ.get("BOARDEMUL_IMAGE")
-                                         or device_folder.DEFAULT_IMAGE))
+    from emu import placement
+    where = placement.here().where
     about = (f"BoardEmul {VERSION}\n"
              f"QEMU sources {doctor.sources_digest()}\n"
              f"host {platform.system()} {platform.release()}, "
@@ -790,9 +788,11 @@ class Handler(BaseHTTPRequestHandler):
             ops = ble_central.check_ops(self._body().get("ops"))
         except ble_central.OpError as exc:
             return self._json({"error": str(exc)}, 400)
-        cmd = device_folder.central_command(handle.device.root, air, _json.dumps(ops))
-        if not device_folder.runs_natively():
-            device_folder.ensure_air_network()
+        try:
+            cmd = handle.placement.central_command(handle.device.root, air,
+                                                   _json.dumps(ops))
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 503)
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         except subprocess.TimeoutExpired:
