@@ -145,12 +145,12 @@ superseded ADR is marked superseded and points forward.
 | [0137](0137-the-max-board-carries-the-t-decks-wifi.md) | The Max board carries the T-Deck's WiFi | Accepted |
 | [0138](0138-qemu-moves-to-the-tag-that-carries-nine-of-our-fixes.md) | QEMU moves to the tag that carries nine of our fixes | Accepted (ends nine carried patches) |
 | [0139](0139-the-web-server-answers-only-its-own-page.md) | The web server answers only its own page | Accepted (amends 0135) |
-| [0140](0140-a-run-starts-in-the-build-container-where-it-cannot-start-natively.md) | A run starts in the build container where it cannot start natively | Accepted (amends 0133, 0134, 0135) |
+| [0140](0140-a-run-starts-in-the-build-container-where-it-cannot-start-natively.md) | A run starts in the build container where it cannot start natively | Accepted (amends 0133, 0134, 0135; amended by 0194) |
 | [0141](0141-the-radio-says-a-packet-is-arriving-and-a-sweep-leaves-rx.md) | The radio says a packet is arriving, and a sweep leaves RX | Accepted (closes 0111's CAD exception; amends 0113) |
 | [0142](0142-our-devices-re-drive-their-interrupt-after-a-reset.md) | Our devices re-drive their interrupt after a reset | Accepted (follows up 0138) |
 | [0143](0143-the-fpu-is-on-out-of-reset-as-on-silicon.md) | The FPU is on out of reset, as on silicon, and our device goes | Accepted (supersedes 0013; follows up 0138) |
 | [0144](0144-the-image-says-its-psram-line-mode.md) | The image says which PSRAM line mode it was built for | Accepted (amends 0007) |
-| [0145](0145-a-device-keeps-its-settings-and-meets-others-on-a-named-air.md) | A device keeps its run settings, and meets others on a named air | Accepted (amends 0036, 0045, 0133, 0139) |
+| [0145](0145-a-device-keeps-its-settings-and-meets-others-on-a-named-air.md) | A device keeps its run settings, and meets others on a named air | Accepted (amends 0036, 0045, 0133, 0139; amended by 0194) |
 | [0146](0146-sound-comes-out-and-goes-in.md) | Sound comes out of the speaker, and goes into the microphone | Accepted (ends 0016's and 0119's silence) |
 | [0147](0147-a-new-machine-is-ready-in-three-commands.md) | A new machine is ready in three commands, and says what it lacks | Accepted (amends 0003's manifest) |
 | [0148](0148-the-max-carries-the-chips-sound-and-bluetooth.md) | The Max board carries the chip's I2S controllers and Bluetooth core | Accepted (follows 0137) |
@@ -163,8 +163,8 @@ superseded ADR is marked superseded and points forward.
 | [0155](0155-a-device-can-be-cloned-with-a-mac-of-its-own.md) | A device can be cloned, with a MAC of its own | Accepted (adds to 0133, 0149) |
 | [0156](0156-a-person-types-into-the-serial-ports.md) | The page reads both serial ports, and a person can type into them | Accepted (adds to 0100, 0135) |
 | [0157](0157-bluetooth-stops-at-a-link-that-stays-up.md) | Bluetooth stops at a link that stays up, and this is the road past it | Accepted (after 0044–0051) |
-| [0158](0158-a-serial-port-is-reachable-over-tcp.md) | A device's serial port is reachable over TCP, for the host's tools | Accepted (adds to 0156) |
-| [0159](0159-one-command-starts-boardemul.md) | One command starts BoardEmul, on a runtime image with QEMU inside | Accepted (amends 0002 decision 2, adds to 0147) |
+| [0158](0158-a-serial-port-is-reachable-over-tcp.md) | A device's serial port is reachable over TCP, for the host's tools | Accepted (adds to 0156; amended by 0194) |
+| [0159](0159-one-command-starts-boardemul.md) | One command starts BoardEmul, on a runtime image with QEMU inside | Accepted (amends 0002 decision 2, adds to 0147; amended by 0194) |
 | [0160](0160-a-device-is-made-from-the-firmware-library.md) | A device is made from the firmware library | Accepted (adds to 0135, 0147) |
 | [0161](0161-the-cores-take-turns-every-millisecond.md) | The cores take turns every millisecond | Accepted (adds to 0041) |
 | [0162](0162-a-version-a-changelog-and-a-check-on-every-push.md) | BoardEmul has a version, a changelog and a check on every push | Accepted |

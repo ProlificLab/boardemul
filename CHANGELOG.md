@@ -18,6 +18,13 @@ What changed for someone running BoardEmul, newest first. The reasons are in
   summary lists what the firmware asked for that nobody answered on every
   board, and `BOARDEMUL_I2C` is gone (0193).
 
+**For tool authors**
+- Where a run starts, on this host or in the build container, is decided in
+  one place. A boxed run is told where to listen and how other boards reach
+  it by `run.py --listen-on` and `--air-host`, which the Bluetooth central
+  takes too; `BOARDEMUL_BIND_ALL` and `BOARDEMUL_AIR_HOST` are gone.
+  `BOARDEMUL_IMAGE` and `BOARDEMUL_RUN_IN` still work (0194).
+
 ## 0.3.1 — 2026-11-25
 
 **For firmware developers**
