@@ -199,3 +199,4 @@ superseded ADR is marked superseded and points forward.
 | [0191](0191-a-run-starts-natively-on-windows.md) | A run starts natively on Windows | Accepted |
 | [0192](0192-on-windows-qemu-runs-at-full-speed-and-dies-with-its-run.md) | On Windows, QEMU runs at full speed and dies with its run | Accepted |
 | [0193](0193-every-board-is-a-description.md) | Every board is a description | Accepted |
+| [0194](0194-where-a-run-starts-is-one-module.md) | Where a run starts is one module | Accepted (amends 0140, 0145, 0158, 0159) |
